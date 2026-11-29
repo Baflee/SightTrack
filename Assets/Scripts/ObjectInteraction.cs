@@ -10,8 +10,8 @@ public class ObjectInteraction : MonoBehaviour
     [Header("Raycast & Interactions")]
     public float raycastRange = 10f;
     public float minimumDistance = 2f;
-    public float teleportOffset = 1.5f;
     public int rewindFrames = 1000;
+    // [SUPPRIMÉ] teleportOffset (utilisé uniquement par le tag Jump)
 
     [Header("Lissage Mouvement")]
     [SerializeField] private float maxForwardSpeed = 6f;
@@ -19,11 +19,27 @@ public class ObjectInteraction : MonoBehaviour
     [SerializeField] private float accel = 14f;
     [SerializeField] private float decel = 18f;
 
-    [Header("Téléportation Lissée")]
-    [SerializeField] private float teleportDuration = 0.15f; // tween court
+    // [SUPPRIMÉ] Header "Téléportation Lissée" + teleportDuration (utilisés uniquement par le tag Jump)
+
+    // [AJOUT] Réglages du tag "Teleport"
+    [Header("Téléportation Directe (tag Teleport)")]
+    [SerializeField] private float teleportCooldown = 0.3f;        // délai minimum entre deux TP
+    [SerializeField] private float teleportLandingMargin = 0.05f;  // petit espace au-dessus du sol à l'arrivée
+    [SerializeField] private float teleportFrontDistance = 0.5f;   // écart entre le joueur et la face de l'entité
+
+    // [AJOUT] Scripts à mettre en pause pendant PastEcho (glisse ici ton script de souris/caméra si besoin)
+    [Header("Pause pendant PastEcho")]
+    [SerializeField] private Behaviour[] extraPauseDuringRewind;
+
+    // [AJOUT] Réglages des tags SlowTime / FastTime
+    [Header("Temps (tags SlowTime / FastTime)")]
+    [SerializeField] private float slowTimeScale = 0.3f;      // vitesse du monde pendant SlowTime (0.3 = 30 %)
+    [SerializeField] private float slowTimeDuration = 20f;    // durée de SlowTime en secondes réelles
+    [SerializeField] private float fastTimeScale = 2f;        // vitesse de tout le jeu pendant FastTime (2 = x2)
 
     [Header("Rewind Fluide")]
-    [SerializeField] private float rewindPlaybackSpeed = 60f; // segments/seconde
+    // [MODIFIÉ] rewindPlaybackSpeed remplacé par une durée totale : le rewind ne dépend plus des FPS
+    [SerializeField] private float rewindDuration = 1.2f; // durée totale du rembobinage (secondes)
 
     [Header("Saut Stable")]
     [SerializeField] private float stableJumpForce = 10f;
@@ -59,6 +75,32 @@ public class ObjectInteraction : MonoBehaviour
     // Jump buffer
     private float lastStableJumpRequest = -999f;
 
+    // [AJOUT] Teleport : une seule TP par regard + cooldown
+    private Collider teleportLockCollider;
+    private float nextTeleportTime = 0f;
+
+    // [AJOUT] PastEcho : un seul rewind par regard (pas d'enchaînement en boucle)
+    private bool pastEchoLocked = false;
+
+    // [AJOUT] Scripts "PlayerMovement" trouvés sur le joueur : mis en pause pendant le rewind
+    private readonly List<Behaviour> pausedDuringRewind = new List<Behaviour>();
+
+    // [AJOUT] État du temps
+    private float baseFixedDeltaTime;
+    private float slowTimeEndRealtime = -1f;   // fin de SlowTime (temps réel)
+    private bool slowTimeLocked = false;       // un déclenchement par regard
+    private bool lookingAtFastTime = false;    // vrai seulement les frames où l'on regarde FastTime
+    private static bool worldOnlySlow = false; // vrai quand SlowTime est actif : le joueur garde sa vitesse
+    private float playerTime = 0f;             // [AJOUT] horloge du joueur (jamais ralentie par SlowTime)
+
+    // [AJOUT] Animators du joueur (mains, corps...) : passés en temps réel pendant SlowTime
+    private Animator[] playerAnimators = new Animator[0];
+    private AnimatorUpdateMode[] playerAnimatorModes = new AnimatorUpdateMode[0];
+    private bool playerAnimatorsUnscaled = false;
+
+    // [AJOUT] Rotation de la caméra figée pendant le rewind
+    private Quaternion lockedCamLocalRotation;
+
     private void Start()
     {
         if (player != null)
@@ -71,6 +113,19 @@ public class ObjectInteraction : MonoBehaviour
             else
             {
                 originalHeight = characterController.height;
+            }
+
+            // [AJOUT] Trouve PlayerMovement sur le joueur (par son nom, sans dépendre de son code)
+            foreach (MonoBehaviour mb in player.root.GetComponentsInChildren<MonoBehaviour>(true))
+            {
+                if (mb != null && mb != this && mb.GetType().Name == "PlayerMovement")
+                {
+                    pausedDuringRewind.Add(mb);
+                }
+            }
+            if (pausedDuringRewind.Count == 0)
+            {
+                Debug.LogWarning("PlayerMovement introuvable sur le joueur : il ne sera pas mis en pause pendant PastEcho.");
             }
         }
         else
@@ -86,11 +141,68 @@ public class ObjectInteraction : MonoBehaviour
         {
             Debug.LogError("Aucune caméra avec le tag MainCamera trouvée.");
         }
+
+        SetupRewindPause(); // [AJOUT]
+        baseFixedDeltaTime = Time.fixedDeltaTime; // [AJOUT] pour restaurer la physique après SlowTime
+
+        // [AJOUT] Animators du joueur, pour qu'ils ne soient pas ralentis par SlowTime
+        if (player != null)
+        {
+            playerAnimators = player.root.GetComponentsInChildren<Animator>(true);
+            playerAnimatorModes = new AnimatorUpdateMode[playerAnimators.Length];
+            for (int i = 0; i < playerAnimators.Length; i++)
+                playerAnimatorModes[i] = playerAnimators[i].updateMode;
+        }
+    }
+
+    // [AJOUT] Trouve les scripts de souris/caméra à mettre en pause pendant PastEcho
+    private void SetupRewindPause()
+    {
+        // Scripts glissés à la main dans l'Inspector
+        if (extraPauseDuringRewind != null)
+        {
+            foreach (Behaviour extra in extraPauseDuringRewind)
+            {
+                if (extra != null && extra != this && !pausedDuringRewind.Contains(extra))
+                    pausedDuringRewind.Add(extra);
+            }
+        }
+
+        // Détection auto : scripts dont le nom contient "Look" ou "Mouse" (sur le joueur et la caméra)
+        List<MonoBehaviour> candidates = new List<MonoBehaviour>();
+        if (player != null) candidates.AddRange(player.root.GetComponentsInChildren<MonoBehaviour>(true));
+        if (camTransform != null) candidates.AddRange(camTransform.GetComponentsInChildren<MonoBehaviour>(true));
+
+        foreach (MonoBehaviour mb in candidates)
+        {
+            if (mb == null || mb == this || pausedDuringRewind.Contains(mb)) continue;
+            string typeName = mb.GetType().Name.ToLower();
+            if (typeName.Contains("look") || typeName.Contains("mouse"))
+            {
+                pausedDuringRewind.Add(mb);
+            }
+        }
+
+        foreach (Behaviour paused in pausedDuringRewind)
+        {
+            Debug.Log("PastEcho mettra en pause : " + paused.GetType().Name + " (" + paused.gameObject.name + ")");
+        }
+    }
+
+    // [AJOUT] Après tous les Update : pendant le rewind, la caméra ne peut pas tourner à la souris
+    private void LateUpdate()
+    {
+        if (isRewinding && camTransform != null)
+        {
+            camTransform.localRotation = lockedCamLocalRotation;
+        }
     }
 
     private void Update()
     {
         if (player == null || characterController == null) return;
+
+        playerTime += PlayerDeltaTime(); // [AJOUT] horloge du joueur
 
         if (!isRewinding)
         {
@@ -98,17 +210,24 @@ public class ObjectInteraction : MonoBehaviour
             ApplyGravity(); // ne fait qu'updater velocity.y (pas de Move ici)
         }
 
+        lookingAtFastTime = false; // [AJOUT] remis à vrai par CheckObject si on regarde FastTime
         CheckObject(); // met à jour targetSpeed + déclenche interactions
+        UpdateTimeScale(); // [AJOUT] applique SlowTime / FastTime
 
         // Lissage accélération/décélération horizontale
+        // [MODIFIÉ] PlayerDeltaTime() = Time.deltaTime en temps normal (comportement identique)
         float rate = Mathf.Abs(targetSpeed) > Mathf.Abs(currentSpeed) ? accel : decel;
-        currentSpeed = Mathf.MoveTowards(currentSpeed, targetSpeed, rate * Time.deltaTime);
+        currentSpeed = Mathf.MoveTowards(currentSpeed, targetSpeed, rate * PlayerDeltaTime());
 
         // Déplacement combiné (horizontal lissé + gravité)
         Vector3 fwd = PlanarForward();
         Vector3 horizontal = fwd * currentSpeed;
         Vector3 vertical = new Vector3(0f, velocity.y, 0f);
-        characterController.Move((horizontal + vertical) * Time.deltaTime);
+        // [AJOUT] pas de Move quand le controller est coupé (pendant le rewind PastEcho)
+        if (characterController.enabled)
+        {
+            characterController.Move((horizontal + vertical) * PlayerDeltaTime()); // [MODIFIÉ]
+        }
 
         // Forcer le joueur à rester droit (pitch/roll = 0), on conserve l'angle Y.
         player.rotation = Quaternion.Euler(0f, player.rotation.eulerAngles.y, 0f);
@@ -123,14 +242,41 @@ public class ObjectInteraction : MonoBehaviour
 
         if (Physics.Raycast(camTransform.position, camTransform.forward, out RaycastHit hit, raycastRange))
         {
+            // [AJOUT] si on ne regarde plus une entité Teleport, on déverrouille la TP
+            if (!hit.collider.CompareTag("Teleport")) teleportLockCollider = null;
+            // [AJOUT] si on ne regarde plus un PastEcho, on déverrouille le rewind
+            if (!hit.collider.CompareTag("PastEcho")) pastEchoLocked = false;
+            // [AJOUT] si on ne regarde plus un SlowTime, on déverrouille
+            if (!hit.collider.CompareTag("SlowTime")) slowTimeLocked = false;
+
             float distanceToObject = Vector3.Distance(player.position, hit.point);
             if (distanceToObject < minimumDistance) return;
 
             if (!isRewinding)
             {
-                if (hit.collider.CompareTag("Jump"))
+                // [SUPPRIMÉ] branche du tag "Jump" (téléportation)
+                // [AJOUT] Teleport : point A -> point B instantané, une fois par regard
+                if (hit.collider.CompareTag("Teleport"))
                 {
-                    TeleportToTargetSmooth(hit.point);
+                    if (hit.collider != teleportLockCollider && playerTime >= nextTeleportTime)
+                    {
+                        teleportLockCollider = hit.collider; // verrou : pas de TP en boucle
+                        TeleportInstant(hit.collider, hit.point);
+                    }
+                }
+                // [AJOUT] SlowTime : le monde ralentit pendant 20 s, le joueur garde sa vitesse
+                else if (hit.collider.CompareTag("SlowTime"))
+                {
+                    if (!slowTimeLocked)
+                    {
+                        slowTimeLocked = true; // regarder ailleurs pour relancer / prolonger
+                        slowTimeEndRealtime = Time.unscaledTime + slowTimeDuration;
+                    }
+                }
+                // [AJOUT] FastTime : tout le jeu accélère, uniquement tant qu'on regarde le bloc
+                else if (hit.collider.CompareTag("FastTime"))
+                {
+                    lookingAtFastTime = true;
                 }
                 else if (hit.collider.CompareTag("Backward"))
                 {
@@ -160,8 +306,9 @@ public class ObjectInteraction : MonoBehaviour
                 }
                 else if (hit.collider.CompareTag("PastEcho"))
                 {
-                    if (positionHistory.Count > rewindFrames)
+                    if (positionHistory.Count > rewindFrames && !pastEchoLocked)
                     {
+                        pastEchoLocked = true; // [AJOUT] verrou : regarder ailleurs pour relancer
                         StartCoroutine(RewindTimeSmooth());
                     }
                 }
@@ -169,6 +316,10 @@ public class ObjectInteraction : MonoBehaviour
         }
         else
         {
+            teleportLockCollider = null; // [AJOUT] regard dans le vide : déverrouille la TP
+            pastEchoLocked = false;      // [AJOUT] idem pour PastEcho
+            slowTimeLocked = false;      // [AJOUT] idem pour SlowTime
+
             if ((isCrouching || isStableCrouching) && standUpCoroutine == null)
             {
                 standUpCoroutine = StartCoroutine(StandUpAfterDelay());
@@ -188,46 +339,136 @@ public class ObjectInteraction : MonoBehaviour
             hasStableJumped = false;
         }
 
-        velocity.y += Physics.gravity.y * Time.deltaTime;
+        velocity.y += Physics.gravity.y * PlayerDeltaTime(); // [MODIFIÉ]
         // NOTE: on n'appelle plus Move ici; Move est fait dans Update avec l'horizontal
     }
 
-    // --- Téléportation lissée (tween court) ---
-    private void TeleportToTargetSmooth(Vector3 targetPoint)
-    {
-        if (player == null || characterController == null) return;
+    // [SUPPRIMÉ] TeleportToTargetSmooth() et TeleportTween() (tag Jump)
 
-        Vector3 direction = (targetPoint - player.position).normalized;
-        Vector3 targetPos = targetPoint - (direction * teleportOffset);
-        StartCoroutine(TeleportTween(targetPos));
+    // [AJOUT] --- Téléportation directe sur l'entité (tag Teleport) ---
+    // Pose le joueur EN FACE de l'entité (côté joueur, au pied de la face regardée), dans la même frame.
+    // Le controller n'est coupé que le temps de 3 lignes, donc aucun script ne peut appeler Move entre-temps.
+    private void TeleportInstant(Collider target, Vector3 hitPoint)
+    {
+        if (player == null || characterController == null || target == null) return;
+
+        nextTeleportTime = playerTime + teleportCooldown; // [MODIFIÉ] horloge joueur
+
+        // Dimensions réelles de la capsule du joueur (en tenant compte de l'échelle)
+        Vector3 scale = player.lossyScale;
+        float height = characterController.height * scale.y;
+        float radius = characterController.radius * Mathf.Max(scale.x, scale.z);
+        Vector3 ccCenter = Vector3.Scale(characterController.center, scale);
+
+        // Direction horizontale : du point regardé vers le joueur (on arrive de notre côté de l'entité)
+        Vector3 toPlayer = player.position - hitPoint;
+        toPlayer.y = 0f;
+        if (toPlayer.sqrMagnitude < 1e-4f) toPlayer = -PlanarForward();
+        if (toPlayer.sqrMagnitude < 1e-4f) return;
+        toPlayer.Normalize();
+
+        // Point B : devant la face regardée, pieds au niveau de la base de l'entité
+        Bounds b = target.bounds;
+        Vector3 front = hitPoint + toPlayer * (radius + teleportFrontDistance);
+        Vector3 destination = new Vector3(
+            front.x - ccCenter.x,
+            b.min.y + teleportLandingMargin - ccCenter.y + height * 0.5f,
+            front.z - ccCenter.z);
+
+        // Vérifie que la place est libre à l'arrivée (sinon on ne bouge pas : pas de joueur dans un mur)
+        Vector3 capsuleCenter = destination + ccCenter;
+        float half = Mathf.Max(height * 0.5f - radius, 0f);
+        Collider[] overlaps = Physics.OverlapCapsule(
+            capsuleCenter + Vector3.up * half,
+            capsuleCenter - Vector3.up * half,
+            radius,
+            Physics.DefaultRaycastLayers,
+            QueryTriggerInteraction.Ignore);
+
+        foreach (Collider col in overlaps)
+        {
+            if (col == target) continue;                       // l'entité elle-même
+            if (col.transform.IsChildOf(player)) continue;     // le joueur lui-même
+            Debug.LogWarning("Teleport annulé : pas assez de place devant " + target.name + " (bloqué par " + col.name + ")");
+            return;
+        }
+
+        // A -> B direct
+        characterController.enabled = false;
+        player.position = destination;
+        characterController.enabled = true;
+
+        // Pas d'élan conservé après la TP
+        velocity = Vector3.zero;
+        currentSpeed = 0f;
+        targetSpeed = 0f;
     }
 
-    private IEnumerator TeleportTween(Vector3 targetPos)
+    // [AJOUT] --- Temps : SlowTime / FastTime ---
+    // FastTime (on regarde le bloc) passe avant SlowTime. Sinon SlowTime s'il est actif, sinon temps normal.
+    private void UpdateTimeScale()
     {
-        characterController.enabled = false;
-        Vector3 start = player.position;
-        float t = 0f;
+        bool slowActive = Time.unscaledTime < slowTimeEndRealtime;
 
-        // annule la vélocité verticale pour éviter un kick post-TP
-        velocity = Vector3.zero;
+        float scale = 1f;
+        worldOnlySlow = false;
 
-        while (t < teleportDuration)
+        if (lookingAtFastTime)
         {
-            t += Time.deltaTime;
-            float k = Mathf.SmoothStep(0f, 1f, t / teleportDuration);
-            player.position = Vector3.Lerp(start, targetPos, k);
-            yield return null;
+            scale = fastTimeScale;        // tout accélère, joueur compris
         }
-        player.position = targetPos;
+        else if (slowActive)
+        {
+            scale = slowTimeScale;        // le monde ralentit...
+            worldOnlySlow = true;         // ...mais le joueur garde sa vitesse
+        }
 
-        characterController.enabled = true;
-        characterController.Move(Vector3.zero); // force l’update des collisions
+        // [AJOUT] Animators du joueur en temps réel pendant SlowTime, mode d'origine sinon
+        if (worldOnlySlow != playerAnimatorsUnscaled)
+        {
+            SetPlayerAnimatorsUnscaled(worldOnlySlow);
+        }
+
+        if (!Mathf.Approximately(Time.timeScale, scale))
+        {
+            Time.timeScale = scale;
+            // Physique fluide au ralenti (on ne touche pas au pas physique en accéléré)
+            Time.fixedDeltaTime = baseFixedDeltaTime * Mathf.Min(scale, 1f);
+        }
+    }
+
+    // [AJOUT] Delta temps du joueur : temps réel pendant SlowTime, sinon Time.deltaTime normal.
+    // PUBLIC : dans PlayerMovement / script de souris, remplace Time.deltaTime par ObjectInteraction.PlayerDeltaTime()
+    public static float PlayerDeltaTime()
+    {
+        if (worldOnlySlow) return Mathf.Min(Time.unscaledDeltaTime, 0.1f);
+        return Time.deltaTime;
+    }
+
+    // [AJOUT] Bascule les animators du joueur entre temps réel et leur mode d'origine
+    private void SetPlayerAnimatorsUnscaled(bool unscaled)
+    {
+        for (int i = 0; i < playerAnimators.Length; i++)
+        {
+            if (playerAnimators[i] == null) continue;
+            playerAnimators[i].updateMode = unscaled ? AnimatorUpdateMode.UnscaledTime : playerAnimatorModes[i];
+        }
+        playerAnimatorsUnscaled = unscaled;
+    }
+
+    // [AJOUT] Sécurité : si le script est désactivé ou détruit, le temps revient à la normale
+    private void OnDisable()
+    {
+        Time.timeScale = 1f;
+        if (baseFixedDeltaTime > 0f) Time.fixedDeltaTime = baseFixedDeltaTime;
+        worldOnlySlow = false;
+        if (playerAnimatorsUnscaled) SetPlayerAnimatorsUnscaled(false);
     }
 
     // --- Saut stable avec mini buffer (plus tolérant et moins "sec") ---
     private void StableJump()
     {
-        lastStableJumpRequest = Time.time;
+        lastStableJumpRequest = playerTime; // [MODIFIÉ] horloge joueur (identique en temps normal)
         StartCoroutine(TryDoStableJump());
     }
 
@@ -235,7 +476,7 @@ public class ObjectInteraction : MonoBehaviour
     {
         // attends 1 frame pour laisser isGrounded se mettre à jour proprement
         yield return null;
-        if (characterController.isGrounded && Time.time - lastStableJumpRequest <= jumpBuffer)
+        if (characterController.isGrounded && playerTime - lastStableJumpRequest <= jumpBuffer)
         {
             velocity.y = Mathf.Sqrt(2f * stableJumpForce * -Physics.gravity.y);
             hasStableJumped = true;
@@ -298,7 +539,13 @@ public class ObjectInteraction : MonoBehaviour
 
     private IEnumerator StandUpAfterDelay()
     {
-        yield return new WaitForSeconds(5f);
+        // [MODIFIÉ] 5 s "temps joueur" : pas rallongé par SlowTime (identique en temps normal)
+        float t = 0f;
+        while (t < 5f)
+        {
+            t += PlayerDeltaTime();
+            yield return null;
+        }
         StandUp();
     }
 
@@ -321,35 +568,48 @@ public class ObjectInteraction : MonoBehaviour
     {
         isRewinding = true;
 
+        // [AJOUT] fige la caméra dans sa position actuelle
+        if (camTransform != null) lockedCamLocalRotation = camTransform.localRotation;
+
+        // [AJOUT] pause de PlayerMovement AVANT de couper le controller (plus de Move sur controller inactif)
+        foreach (Behaviour paused in pausedDuringRewind)
+        {
+            if (paused != null) paused.enabled = false;
+        }
+
         if (characterController != null)
             characterController.enabled = false;
 
-        int steps = Mathf.Min(rewindFrames, positionHistory.Count - 1);
-        int idx = positionHistory.Count - 1;
+        // [MODIFIÉ] Rewind rapide : durée fixe, plusieurs points d'historique parcourus par frame
+        int last = positionHistory.Count - 1;
+        int steps = Mathf.Min(rewindFrames, last);
+        int targetIdx = last - steps;
 
-        while (steps > 0 && idx > 0)
+        if (steps > 0)
         {
-            Vector3 a = positionHistory[idx];
-            Vector3 b = positionHistory[idx - 1];
-            Quaternion qa = rotationHistory[idx];
-            Quaternion qb = rotationHistory[idx - 1];
-
             float t = 0f;
-            float segTime = 1f / rewindPlaybackSpeed; // durée par “segment” consommé
-            while (t < segTime)
+            float duration = Mathf.Max(rewindDuration, 0.05f);
+            while (t < duration)
             {
-                t += Time.deltaTime;
-                float k = Mathf.Clamp01(t / segTime);
-                player.position = Vector3.Lerp(a, b, k);
-                player.rotation = Quaternion.Slerp(qa, qb, k);
+                t += PlayerDeltaTime(); // [MODIFIÉ] pas ralenti par SlowTime
+                // Accélère puis freine : effet "bande rembobinée" dynamique
+                float k = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t / duration));
+                float pos = last - k * steps;              // index flottant dans l'historique
+                int i = Mathf.Clamp(Mathf.FloorToInt(pos), targetIdx, last);
+                int j = Mathf.Min(i + 1, last);
+                float f = pos - i;
+                player.position = Vector3.Lerp(positionHistory[i], positionHistory[j], f);
+                player.rotation = Quaternion.Slerp(rotationHistory[i], rotationHistory[j], f);
                 yield return null;
             }
 
-            // On consomme ce point
-            positionHistory.RemoveAt(idx);
-            rotationHistory.RemoveAt(idx);
-            idx--;
-            steps--;
+            // Arrivée exacte sur le point de départ du rewind
+            player.position = positionHistory[targetIdx];
+            player.rotation = rotationHistory[targetIdx];
+
+            // On consomme d'un coup les points rembobinés
+            positionHistory.RemoveRange(targetIdx + 1, steps);
+            rotationHistory.RemoveRange(targetIdx + 1, steps);
         }
 
         if (characterController != null)
@@ -357,7 +617,14 @@ public class ObjectInteraction : MonoBehaviour
             characterController.enabled = true;
             // Réinitialiser la vélocité après le rewind
             velocity = Vector3.zero;
+            currentSpeed = 0f; // [AJOUT] pas d'élan horizontal après le rewind
             characterController.Move(Vector3.zero);
+        }
+
+        // [AJOUT] reprise de PlayerMovement APRÈS avoir réactivé le controller
+        foreach (Behaviour paused in pausedDuringRewind)
+        {
+            if (paused != null) paused.enabled = true;
         }
 
         isRewinding = false;

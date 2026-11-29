@@ -15,6 +15,9 @@ TagManager:
   - PastEcho
   - Destroy
   - Reset
+  - Teleport
+  - SlowTime
+  - FastTime
   layers:
   - Default
   - TransparentFX
