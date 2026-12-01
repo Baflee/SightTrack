@@ -18,6 +18,8 @@ TagManager:
   - Teleport
   - SlowTime
   - FastTime
+  - SlowTimePerk
+  - FastTimePerk
   layers:
   - Default
   - TransparentFX

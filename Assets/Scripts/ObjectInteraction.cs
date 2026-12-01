@@ -34,8 +34,14 @@ public class ObjectInteraction : MonoBehaviour
     // [AJOUT] Réglages des tags SlowTime / FastTime
     [Header("Temps (tags SlowTime / FastTime)")]
     [SerializeField] private float slowTimeScale = 0.3f;      // vitesse du monde pendant SlowTime (0.3 = 30 %)
-    [SerializeField] private float slowTimeDuration = 20f;    // durée de SlowTime en secondes réelles
-    [SerializeField] private float fastTimeScale = 2f;        // vitesse de tout le jeu pendant FastTime (2 = x2)
+    // [SUPPRIMÉ] slowTimeDuration : SlowTime n'agit plus que tant qu'on regarde l'entité
+    [SerializeField] private float fastTimeScale = 2f;        // vitesse du monde pendant FastTime (2 = x2), joueur non affecté
+
+    // [AJOUT] Réglages des tags SlowTimePerk / FastTimePerk (effet qui dure, même sans regarder)
+    [Header("Temps Perk (tags SlowTimePerk / FastTimePerk)")]
+    [SerializeField] private float slowPerkScale = 0.3f;   // vitesse du monde pendant SlowTimePerk (0.3 = 30 %)
+    [SerializeField] private float fastPerkScale = 2f;     // vitesse du monde pendant FastTimePerk (2 = x2)
+    [SerializeField] private float perkDuration = 20f;     // durée d'un perk en secondes réelles
 
     [Header("Rewind Fluide")]
     // [MODIFIÉ] rewindPlaybackSpeed remplacé par une durée totale : le rewind ne dépend plus des FPS
@@ -87,13 +93,17 @@ public class ObjectInteraction : MonoBehaviour
 
     // [AJOUT] État du temps
     private float baseFixedDeltaTime;
-    private float slowTimeEndRealtime = -1f;   // fin de SlowTime (temps réel)
-    private bool slowTimeLocked = false;       // un déclenchement par regard
-    private bool lookingAtFastTime = false;    // vrai seulement les frames où l'on regarde FastTime
-    private static bool worldOnlySlow = false; // vrai quand SlowTime est actif : le joueur garde sa vitesse
-    private float playerTime = 0f;             // [AJOUT] horloge du joueur (jamais ralentie par SlowTime)
+    private bool lookingAtSlowTime = false;    // [MODIFIÉ] vrai seulement les frames où l'on regarde SlowTime
 
-    // [AJOUT] Animators du joueur (mains, corps...) : passés en temps réel pendant SlowTime
+    // [AJOUT] État des perks de temps (un seul perk actif à la fois : le dernier déclenché)
+    private float perkEndRealtime = -1f;       // fin du perk en cours (temps réel)
+    private float activePerkScale = 1f;        // vitesse du monde du perk en cours
+    private Collider perkLockCollider;         // un déclenchement par regard (par entité)
+    private bool lookingAtFastTime = false;    // vrai seulement les frames où l'on regarde FastTime
+    private static bool playerTimeProtected = false; // [MODIFIÉ] vrai pendant SlowTime OU FastTime : le joueur garde sa vitesse
+    private float playerTime = 0f;             // [AJOUT] horloge du joueur (jamais affectée par SlowTime / FastTime)
+
+    // [AJOUT] Animators du joueur (mains, corps...) : passés en temps réel pendant SlowTime / FastTime
     private Animator[] playerAnimators = new Animator[0];
     private AnimatorUpdateMode[] playerAnimatorModes = new AnimatorUpdateMode[0];
     private bool playerAnimatorsUnscaled = false;
@@ -145,7 +155,7 @@ public class ObjectInteraction : MonoBehaviour
         SetupRewindPause(); // [AJOUT]
         baseFixedDeltaTime = Time.fixedDeltaTime; // [AJOUT] pour restaurer la physique après SlowTime
 
-        // [AJOUT] Animators du joueur, pour qu'ils ne soient pas ralentis par SlowTime
+        // [AJOUT] Animators du joueur, pour qu'ils ne soient pas affectés par SlowTime / FastTime
         if (player != null)
         {
             playerAnimators = player.root.GetComponentsInChildren<Animator>(true);
@@ -211,6 +221,7 @@ public class ObjectInteraction : MonoBehaviour
         }
 
         lookingAtFastTime = false; // [AJOUT] remis à vrai par CheckObject si on regarde FastTime
+        lookingAtSlowTime = false; // [MODIFIÉ] idem pour SlowTime
         CheckObject(); // met à jour targetSpeed + déclenche interactions
         UpdateTimeScale(); // [AJOUT] applique SlowTime / FastTime
 
@@ -246,8 +257,8 @@ public class ObjectInteraction : MonoBehaviour
             if (!hit.collider.CompareTag("Teleport")) teleportLockCollider = null;
             // [AJOUT] si on ne regarde plus un PastEcho, on déverrouille le rewind
             if (!hit.collider.CompareTag("PastEcho")) pastEchoLocked = false;
-            // [AJOUT] si on ne regarde plus un SlowTime, on déverrouille
-            if (!hit.collider.CompareTag("SlowTime")) slowTimeLocked = false;
+            // [AJOUT] si on ne regarde plus un perk de temps, on déverrouille
+            if (!hit.collider.CompareTag("SlowTimePerk") && !hit.collider.CompareTag("FastTimePerk")) perkLockCollider = null;
 
             float distanceToObject = Vector3.Distance(player.position, hit.point);
             if (distanceToObject < minimumDistance) return;
@@ -264,19 +275,33 @@ public class ObjectInteraction : MonoBehaviour
                         TeleportInstant(hit.collider, hit.point);
                     }
                 }
-                // [AJOUT] SlowTime : le monde ralentit pendant 20 s, le joueur garde sa vitesse
+                // [MODIFIÉ] SlowTime : le monde ralentit (pas le joueur), uniquement tant qu'on regarde l'entité
                 else if (hit.collider.CompareTag("SlowTime"))
                 {
-                    if (!slowTimeLocked)
-                    {
-                        slowTimeLocked = true; // regarder ailleurs pour relancer / prolonger
-                        slowTimeEndRealtime = Time.unscaledTime + slowTimeDuration;
-                    }
+                    lookingAtSlowTime = true;
                 }
-                // [AJOUT] FastTime : tout le jeu accélère, uniquement tant qu'on regarde le bloc
+                // [AJOUT] FastTime : le monde accélère (pas le joueur), uniquement tant qu'on regarde le bloc
                 else if (hit.collider.CompareTag("FastTime"))
                 {
                     lookingAtFastTime = true;
+                }
+                // [AJOUT] SlowTimePerk : le monde ralentit pendant 20 s, même si on ne regarde plus
+                else if (hit.collider.CompareTag("SlowTimePerk"))
+                {
+                    if (hit.collider != perkLockCollider)
+                    {
+                        perkLockCollider = hit.collider; // regarder ailleurs pour relancer les 20 s
+                        StartTimePerk(slowPerkScale);
+                    }
+                }
+                // [AJOUT] FastTimePerk : le monde accélère pendant 20 s, même si on ne regarde plus
+                else if (hit.collider.CompareTag("FastTimePerk"))
+                {
+                    if (hit.collider != perkLockCollider)
+                    {
+                        perkLockCollider = hit.collider;
+                        StartTimePerk(fastPerkScale);
+                    }
                 }
                 else if (hit.collider.CompareTag("Backward"))
                 {
@@ -318,7 +343,7 @@ public class ObjectInteraction : MonoBehaviour
         {
             teleportLockCollider = null; // [AJOUT] regard dans le vide : déverrouille la TP
             pastEchoLocked = false;      // [AJOUT] idem pour PastEcho
-            slowTimeLocked = false;      // [AJOUT] idem pour SlowTime
+            perkLockCollider = null;     // [AJOUT] idem pour les perks de temps
 
             if ((isCrouching || isStableCrouching) && standUpCoroutine == null)
             {
@@ -405,28 +430,33 @@ public class ObjectInteraction : MonoBehaviour
     }
 
     // [AJOUT] --- Temps : SlowTime / FastTime ---
-    // FastTime (on regarde le bloc) passe avant SlowTime. Sinon SlowTime s'il est actif, sinon temps normal.
+    // [MODIFIÉ] Les deux tags n'agissent que tant qu'on regarde l'entité. Sinon temps normal.
     private void UpdateTimeScale()
     {
-        bool slowActive = Time.unscaledTime < slowTimeEndRealtime;
-
         float scale = 1f;
-        worldOnlySlow = false;
+        playerTimeProtected = false;
 
         if (lookingAtFastTime)
         {
-            scale = fastTimeScale;        // tout accélère, joueur compris
+            scale = fastTimeScale;        // [MODIFIÉ] le monde accélère...
+            playerTimeProtected = true;   // ...mais le joueur garde sa vitesse
         }
-        else if (slowActive)
+        else if (lookingAtSlowTime)
         {
             scale = slowTimeScale;        // le monde ralentit...
-            worldOnlySlow = true;         // ...mais le joueur garde sa vitesse
+            playerTimeProtected = true;         // ...mais le joueur garde sa vitesse
+        }
+        // [AJOUT] Sinon, un perk en cours (SlowTimePerk / FastTimePerk) s'applique jusqu'à la fin de ses 20 s
+        else if (Time.unscaledTime < perkEndRealtime)
+        {
+            scale = activePerkScale;
+            playerTimeProtected = true;   // le joueur garde sa vitesse
         }
 
-        // [AJOUT] Animators du joueur en temps réel pendant SlowTime, mode d'origine sinon
-        if (worldOnlySlow != playerAnimatorsUnscaled)
+        // [AJOUT] Animators du joueur en temps réel pendant SlowTime / FastTime, mode d'origine sinon
+        if (playerTimeProtected != playerAnimatorsUnscaled)
         {
-            SetPlayerAnimatorsUnscaled(worldOnlySlow);
+            SetPlayerAnimatorsUnscaled(playerTimeProtected);
         }
 
         if (!Mathf.Approximately(Time.timeScale, scale))
@@ -437,11 +467,18 @@ public class ObjectInteraction : MonoBehaviour
         }
     }
 
-    // [AJOUT] Delta temps du joueur : temps réel pendant SlowTime, sinon Time.deltaTime normal.
+    // [AJOUT] Lance un perk de temps : remplace le perk en cours s'il y en a un
+    private void StartTimePerk(float scale)
+    {
+        activePerkScale = scale;
+        perkEndRealtime = Time.unscaledTime + perkDuration;
+    }
+
+    // [AJOUT] Delta temps du joueur : temps réel pendant SlowTime / FastTime, sinon Time.deltaTime normal.
     // PUBLIC : dans PlayerMovement / script de souris, remplace Time.deltaTime par ObjectInteraction.PlayerDeltaTime()
     public static float PlayerDeltaTime()
     {
-        if (worldOnlySlow) return Mathf.Min(Time.unscaledDeltaTime, 0.1f);
+        if (playerTimeProtected) return Mathf.Min(Time.unscaledDeltaTime, 0.1f);
         return Time.deltaTime;
     }
 
@@ -461,7 +498,7 @@ public class ObjectInteraction : MonoBehaviour
     {
         Time.timeScale = 1f;
         if (baseFixedDeltaTime > 0f) Time.fixedDeltaTime = baseFixedDeltaTime;
-        worldOnlySlow = false;
+        playerTimeProtected = false;
         if (playerAnimatorsUnscaled) SetPlayerAnimatorsUnscaled(false);
     }
 
