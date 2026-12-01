@@ -43,6 +43,9 @@ public class ObjectInteraction : MonoBehaviour
     [SerializeField] private float fastPerkScale = 2f;     // vitesse du monde pendant FastTimePerk (2 = x2)
     [SerializeField] private float perkDuration = 20f;     // durée d'un perk en secondes réelles
 
+    // [MODIFIÉ] ImmunityPerk = tag STOP : annule instantanément les perks en cours.
+    // Plus de durée ni de liste de tags bloqués : rien n'est bloqué pour la suite.
+
     [Header("Rewind Fluide")]
     // [MODIFIÉ] rewindPlaybackSpeed remplacé par une durée totale : le rewind ne dépend plus des FPS
     [SerializeField] private float rewindDuration = 1.2f; // durée totale du rembobinage (secondes)
@@ -265,6 +268,14 @@ public class ObjectInteraction : MonoBehaviour
 
             if (!isRewinding)
             {
+                // [MODIFIÉ] ImmunityPerk = STOP : annule tous les perks en cours, ne bloque rien pour la suite.
+                // Les tags de déplacement ne sont pas concernés.
+                if (hit.collider.CompareTag("ImmunityPerk"))
+                {
+                    ResetAllPerks();
+                    return;
+                }
+
                 // [SUPPRIMÉ] branche du tag "Jump" (téléportation)
                 // [AJOUT] Teleport : point A -> point B instantané, une fois par regard
                 if (hit.collider.CompareTag("Teleport"))
@@ -427,6 +438,23 @@ public class ObjectInteraction : MonoBehaviour
         velocity = Vector3.zero;
         currentSpeed = 0f;
         targetSpeed = 0f;
+    }
+
+    // [MODIFIÉ] --- ImmunityPerk : reset de tous les perks en cours ---
+    // Quand tu ajouteras de nouveaux perks (Speed, LowGravity...), c'est ici qu'on les annulera aussi.
+    private void ResetAllPerks()
+    {
+        bool somethingWasActive = Time.unscaledTime < perkEndRealtime;
+
+        // SlowTimePerk / FastTimePerk : fin immédiate, le temps revient à la normale
+        perkEndRealtime = -1f;
+        activePerkScale = 1f;
+        perkLockCollider = null; // on pourra relancer un perk dès qu'on le regarde
+
+        if (somethingWasActive)
+        {
+            Debug.Log("ImmunityPerk : perks en cours annulés.");
+        }
     }
 
     // [AJOUT] --- Temps : SlowTime / FastTime ---
