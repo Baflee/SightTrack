@@ -15652,14 +15652,22 @@ MonoBehaviour:
   player: {fileID: 7110250840684638429}
   raycastRange: 10
   minimumDistance: 2
-  teleportOffset: 1.5
   rewindFrames: 500
   maxForwardSpeed: 6
   maxBackwardSpeed: 15
   accel: 14
   decel: 18
-  teleportDuration: 0.15
-  rewindPlaybackSpeed: 60
+  teleportCooldown: 0.3
+  teleportLandingMargin: 0.05
+  teleportFrontDistance: 0.5
+  extraPauseDuringRewind: []
+  slowTimeScale: 0.3
+  fastTimeSpeed: 4
+  slowPerkScale: 0.3
+  fastPerkSpeed: 4
+  perkDuration: 20
+  showWorldSpeed: 1
+  rewindDuration: 1.2
   stableJumpForce: 10
   jumpBuffer: 0.08
 --- !u!1001 &1453517582

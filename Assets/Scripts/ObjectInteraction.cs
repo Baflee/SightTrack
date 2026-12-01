@@ -35,16 +35,22 @@ public class ObjectInteraction : MonoBehaviour
     [Header("Temps (tags SlowTime / FastTime)")]
     [SerializeField] private float slowTimeScale = 0.3f;      // vitesse du monde pendant SlowTime (0.3 = 30 %)
     // [SUPPRIMÉ] slowTimeDuration : SlowTime n'agit plus que tant qu'on regarde l'entité
-    [SerializeField] private float fastTimeScale = 2f;        // vitesse du monde pendant FastTime (2 = x2), joueur non affecté
+    // [MODIFIÉ] x2 -> x4 (champ renommé pour que Unity prenne la nouvelle valeur au lieu de l'ancienne sauvegardée)
+    [SerializeField] private float fastTimeSpeed = 4f;        // vitesse du monde pendant FastTime (4 = x4), joueur non affecté
 
     // [AJOUT] Réglages des tags SlowTimePerk / FastTimePerk (effet qui dure, même sans regarder)
     [Header("Temps Perk (tags SlowTimePerk / FastTimePerk)")]
     [SerializeField] private float slowPerkScale = 0.3f;   // vitesse du monde pendant SlowTimePerk (0.3 = 30 %)
-    [SerializeField] private float fastPerkScale = 2f;     // vitesse du monde pendant FastTimePerk (2 = x2)
+    // [MODIFIÉ] x2 -> x4 (champ renommé pour la même raison)
+    [SerializeField] private float fastPerkSpeed = 4f;     // vitesse du monde pendant FastTimePerk (4 = x4)
     [SerializeField] private float perkDuration = 20f;     // durée d'un perk en secondes réelles
 
     // [MODIFIÉ] ImmunityPerk = tag STOP : annule instantanément les perks en cours.
     // Plus de durée ni de liste de tags bloqués : rien n'est bloqué pour la suite.
+
+    // [MODIFIÉ] Panneau de test en haut à gauche : tag regardé + tous les effets actifs avec leurs timers
+    [Header("Debug")]
+    [SerializeField] private bool showTagHud = true;
 
     [Header("Rewind Fluide")]
     // [MODIFIÉ] rewindPlaybackSpeed remplacé par une durée totale : le rewind ne dépend plus des FPS
@@ -101,7 +107,7 @@ public class ObjectInteraction : MonoBehaviour
     // [AJOUT] État des perks de temps (un seul perk actif à la fois : le dernier déclenché)
     private float perkEndRealtime = -1f;       // fin du perk en cours (temps réel)
     private float activePerkScale = 1f;        // vitesse du monde du perk en cours
-    private Collider perkLockCollider;         // un déclenchement par regard (par entité)
+    // [SUPPRIMÉ] perkLockCollider : plus utile depuis que le timer reste bloqué tant qu'on regarde
     private bool lookingAtFastTime = false;    // vrai seulement les frames où l'on regarde FastTime
     private static bool playerTimeProtected = false; // [MODIFIÉ] vrai pendant SlowTime OU FastTime : le joueur garde sa vitesse
     private float playerTime = 0f;             // [AJOUT] horloge du joueur (jamais affectée par SlowTime / FastTime)
@@ -110,6 +116,15 @@ public class ObjectInteraction : MonoBehaviour
     private Animator[] playerAnimators = new Animator[0];
     private AnimatorUpdateMode[] playerAnimatorModes = new AnimatorUpdateMode[0];
     private bool playerAnimatorsUnscaled = false;
+
+    // [AJOUT] Infos pour le panneau de test
+    private string lookTagName = "";           // tag regardé ("" = rien)
+    private float lookDistance = 0f;
+    private bool lookTooClose = false;
+    private float standUpTimeLeft = 0f;        // secondes avant de se relever (Crouch / StableCrouch)
+    private float rewindProgress = 0f;         // 0 -> 1 pendant PastEcho
+    private string activePerkName = "";        // SlowTimePerk / FastTimePerk en cours
+    private float perkResetFlashUntil = -1f;   // message "perks annulés" d'ImmunityPerk
 
     // [AJOUT] Rotation de la caméra figée pendant le rewind
     private Quaternion lockedCamLocalRotation;
@@ -253,6 +268,8 @@ public class ObjectInteraction : MonoBehaviour
 
         // Par défaut, si aucun tag, on vise l'arrêt
         targetSpeed = 0f;
+        lookTagName = "";       // [AJOUT] panneau de test
+        lookTooClose = false;   // [AJOUT]
 
         if (Physics.Raycast(camTransform.position, camTransform.forward, out RaycastHit hit, raycastRange))
         {
@@ -260,10 +277,14 @@ public class ObjectInteraction : MonoBehaviour
             if (!hit.collider.CompareTag("Teleport")) teleportLockCollider = null;
             // [AJOUT] si on ne regarde plus un PastEcho, on déverrouille le rewind
             if (!hit.collider.CompareTag("PastEcho")) pastEchoLocked = false;
-            // [AJOUT] si on ne regarde plus un perk de temps, on déverrouille
-            if (!hit.collider.CompareTag("SlowTimePerk") && !hit.collider.CompareTag("FastTimePerk")) perkLockCollider = null;
 
             float distanceToObject = Vector3.Distance(player.position, hit.point);
+
+            // [AJOUT] panneau de test
+            lookTagName = hit.collider.tag;
+            lookDistance = distanceToObject;
+            lookTooClose = distanceToObject < minimumDistance;
+
             if (distanceToObject < minimumDistance) return;
 
             if (!isRewinding)
@@ -296,23 +317,17 @@ public class ObjectInteraction : MonoBehaviour
                 {
                     lookingAtFastTime = true;
                 }
-                // [AJOUT] SlowTimePerk : le monde ralentit pendant 20 s, même si on ne regarde plus
+                // [AJOUT] SlowTimePerk : le monde ralentit ; reste à 20 s tant qu'on regarde, puis 20 s après
                 else if (hit.collider.CompareTag("SlowTimePerk"))
                 {
-                    if (hit.collider != perkLockCollider)
-                    {
-                        perkLockCollider = hit.collider; // regarder ailleurs pour relancer les 20 s
-                        StartTimePerk(slowPerkScale);
-                    }
+                    // [MODIFIÉ] tant qu'on regarde, le timer reste bloqué à 20 s ; le décompte démarre quand on détourne le regard
+                    StartTimePerk(slowPerkScale, "SlowTimePerk");
                 }
-                // [AJOUT] FastTimePerk : le monde accélère pendant 20 s, même si on ne regarde plus
+                // [AJOUT] FastTimePerk : le monde accélère ; reste à 20 s tant qu'on regarde, puis 20 s après
                 else if (hit.collider.CompareTag("FastTimePerk"))
                 {
-                    if (hit.collider != perkLockCollider)
-                    {
-                        perkLockCollider = hit.collider;
-                        StartTimePerk(fastPerkScale);
-                    }
+                    // [MODIFIÉ] idem : bloqué à 20 s tant qu'on regarde
+                    StartTimePerk(fastPerkSpeed, "FastTimePerk");
                 }
                 else if (hit.collider.CompareTag("Backward"))
                 {
@@ -354,7 +369,6 @@ public class ObjectInteraction : MonoBehaviour
         {
             teleportLockCollider = null; // [AJOUT] regard dans le vide : déverrouille la TP
             pastEchoLocked = false;      // [AJOUT] idem pour PastEcho
-            perkLockCollider = null;     // [AJOUT] idem pour les perks de temps
 
             if ((isCrouching || isStableCrouching) && standUpCoroutine == null)
             {
@@ -449,11 +463,104 @@ public class ObjectInteraction : MonoBehaviour
         // SlowTimePerk / FastTimePerk : fin immédiate, le temps revient à la normale
         perkEndRealtime = -1f;
         activePerkScale = 1f;
-        perkLockCollider = null; // on pourra relancer un perk dès qu'on le regarde
+        activePerkName = "";
+        if (somethingWasActive) perkResetFlashUntil = Time.unscaledTime + 2f; // [AJOUT] panneau de test
 
         if (somethingWasActive)
         {
             Debug.Log("ImmunityPerk : perks en cours annulés.");
+        }
+    }
+
+    // [MODIFIÉ] Panneau de test : tag regardé + tous les effets actifs avec leurs timers
+    private GUIStyle hudStyle;
+
+    private void OnGUI()
+    {
+        if (!showTagHud) return;
+
+        if (hudStyle == null)
+        {
+            hudStyle = new GUIStyle(GUI.skin.label);
+            hudStyle.fontSize = 16;
+            hudStyle.richText = true;
+        }
+
+        List<string> lines = new List<string>();
+
+        // --- Regard ---
+        if (isRewinding)
+            lines.Add("<b>Regard :</b> bloqué (rembobinage)");
+        else if (lookTagName == "")
+            lines.Add("<b>Regard :</b> rien");
+        else if (lookTooClose)
+            lines.Add("<b>Regard :</b> " + lookTagName + " <color=#ff8080>(trop près, moins de " + minimumDistance + " m)</color>");
+        else
+            lines.Add("<b>Regard :</b> <color=#ffe066>" + lookTagName + "</color> (" + lookDistance.ToString("0.0") + " m)");
+
+        // --- Déplacement ---
+        if (Mathf.Abs(currentSpeed) > 0.05f)
+            lines.Add("<color=#80ff80>Déplacement :</color> " + currentSpeed.ToString("0.0") + " m/s" + (currentSpeed < 0f ? " (recul)" : ""));
+
+        // --- Accroupi ---
+        if (isCrouching)
+            lines.Add("<color=#80ff80>Crouch :</color> relevé dans " + Mathf.CeilToInt(standUpTimeLeft) + " s");
+        if (isStableCrouching)
+            lines.Add("<color=#80ff80>StableCrouch :</color> relevé dans " + Mathf.CeilToInt(standUpTimeLeft) + " s");
+
+        // --- Saut ---
+        if (hasStableJumped)
+            lines.Add("<color=#80ff80>StableJump :</color> utilisé (retoucher le sol pour recharger)");
+
+        // --- Téléportation ---
+        float tpCooldownLeft = nextTeleportTime - playerTime;
+        if (tpCooldownLeft > 0f)
+            lines.Add("<color=#80ff80>Teleport :</color> recharge " + tpCooldownLeft.ToString("0.0") + " s");
+
+        // --- PastEcho ---
+        if (isRewinding)
+        {
+            lines.Add("<color=#80ff80>PastEcho :</color> rembobinage " + Mathf.RoundToInt(rewindProgress * 100f) + " %");
+        }
+        else if (positionHistory.Count > rewindFrames)
+        {
+            lines.Add("PastEcho : prêt");
+        }
+        else
+        {
+            int framesLeft = rewindFrames + 1 - positionHistory.Count;
+            float secondsLeft = framesLeft * Mathf.Max(Time.unscaledDeltaTime, 0.001f);
+            lines.Add("PastEcho : en charge (~" + Mathf.CeilToInt(secondsLeft) + " s)");
+        }
+
+        // --- Temps ---
+        if (lookingAtFastTime)
+            lines.Add("<color=#80c0ff>FastTime :</color> monde x" + Time.timeScale.ToString("0.##") + " (tant que tu regardes)");
+        else if (lookingAtSlowTime)
+            lines.Add("<color=#80c0ff>SlowTime :</color> monde x" + Time.timeScale.ToString("0.##") + " (tant que tu regardes)");
+
+        if (Time.unscaledTime < perkEndRealtime && activePerkName != "")
+        {
+            bool holdingPerk = !isRewinding && !lookTooClose && lookTagName == activePerkName; // [MODIFIÉ]
+            string state = (lookingAtFastTime || lookingAtSlowTime) ? " (en pause, regard prioritaire)"
+                         : holdingPerk ? " (bloqué tant que tu regardes)" : "";
+            lines.Add("<color=#80c0ff>" + activePerkName + " :</color> x" + activePerkScale.ToString("0.##") + ", "
+                      + Mathf.CeilToInt(perkEndRealtime - Time.unscaledTime) + " s restantes" + state);
+        }
+
+        if (Time.unscaledTime < perkResetFlashUntil)
+            lines.Add("<color=#ff80ff>ImmunityPerk :</color> perks annulés");
+
+        lines.Add("Vitesse du monde : x" + Time.timeScale.ToString("0.##"));
+
+        // --- Dessin ---
+        float lineHeight = 22f;
+        float width = 460f;
+        float height = lines.Count * lineHeight + 12f;
+        GUI.Box(new Rect(10f, 10f, width, height), GUIContent.none);
+        for (int i = 0; i < lines.Count; i++)
+        {
+            GUI.Label(new Rect(18f, 16f + i * lineHeight, width - 16f, lineHeight), lines[i], hudStyle);
         }
     }
 
@@ -466,7 +573,7 @@ public class ObjectInteraction : MonoBehaviour
 
         if (lookingAtFastTime)
         {
-            scale = fastTimeScale;        // [MODIFIÉ] le monde accélère...
+            scale = fastTimeSpeed;        // [MODIFIÉ] le monde accélère...
             playerTimeProtected = true;   // ...mais le joueur garde sa vitesse
         }
         else if (lookingAtSlowTime)
@@ -496,8 +603,9 @@ public class ObjectInteraction : MonoBehaviour
     }
 
     // [AJOUT] Lance un perk de temps : remplace le perk en cours s'il y en a un
-    private void StartTimePerk(float scale)
+    private void StartTimePerk(float scale, string perkName)
     {
+        activePerkName = perkName; // [AJOUT] panneau de test
         activePerkScale = scale;
         perkEndRealtime = Time.unscaledTime + perkDuration;
     }
@@ -608,6 +716,7 @@ public class ObjectInteraction : MonoBehaviour
         float t = 0f;
         while (t < 5f)
         {
+            standUpTimeLeft = 5f - t; // [AJOUT] panneau de test
             t += PlayerDeltaTime();
             yield return null;
         }
@@ -658,6 +767,7 @@ public class ObjectInteraction : MonoBehaviour
             {
                 t += PlayerDeltaTime(); // [MODIFIÉ] pas ralenti par SlowTime
                 // Accélère puis freine : effet "bande rembobinée" dynamique
+                rewindProgress = Mathf.Clamp01(t / duration); // [AJOUT] panneau de test
                 float k = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t / duration));
                 float pos = last - k * steps;              // index flottant dans l'historique
                 int i = Mathf.Clamp(Mathf.FloorToInt(pos), targetIdx, last);
