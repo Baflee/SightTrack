@@ -12,7 +12,6 @@ GameObject:
   - component: {fileID: 6482643636480074601}
   - component: {fileID: 5706076431053277386}
   - component: {fileID: 4638779838455525089}
-  - component: {fileID: 4715184334987418964}
   m_Layer: 0
   m_Name: Player
   m_TagString: Player
@@ -61,6 +60,8 @@ MonoBehaviour:
   jumpForce: 5
   gravity: -9.81
   crouchHeight: 1
+  crouchTransitionDuration: 0.2
+  logGroundState: 0
 --- !u!143 &4638779838455525089
 CharacterController:
   m_ObjectHideFlags: 0
@@ -86,20 +87,6 @@ CharacterController:
   m_SkinWidth: 0.08
   m_MinMoveDistance: 0
   m_Center: {x: 0, y: 0, z: 0}
---- !u!114 &4715184334987418964
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 5793378744722235218}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 4c4902caf87f0024d87bf1b5558c02ec, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: 
-  slowMotionScale: 0.2
-  fastMotionScale: 2
 --- !u!1 &7729897625142997696
 GameObject:
   m_ObjectHideFlags: 0
@@ -210,8 +197,24 @@ MonoBehaviour:
   player: {fileID: 8856353568241432130}
   raycastRange: 10000
   minimumDistance: 2
-  teleportOffset: 1.5
   rewindFrames: 1000
+  maxForwardSpeed: 6
+  maxBackwardSpeed: 15
+  accel: 14
+  decel: 18
+  teleportCooldown: 0.3
+  teleportLandingMargin: 0.05
+  teleportFrontDistance: 0.5
+  extraPauseDuringRewind: []
+  slowTimeScale: 0.3
+  fastTimeSpeed: 4
+  slowPerkScale: 0.3
+  fastPerkSpeed: 4
+  perkDuration: 20
+  showTagHud: 1
+  rewindDuration: 1.2
+  stableJumpForce: 10
+  jumpBuffer: 0.08
 --- !u!114 &5988381014868148718
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -270,4 +273,9 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   mouseXInputName: Mouse X
   mouseYInputName: Mouse Y
-  mouseSensitivity: 50.1
+  lookSensitivity: 2
+  sensitivityStep: 0.25
+  minSensitivity: 0.25
+  maxSensitivity: 10
+  invertY: 0
+  smoothing: 0

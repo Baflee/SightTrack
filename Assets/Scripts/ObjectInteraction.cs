@@ -62,6 +62,7 @@ public class ObjectInteraction : MonoBehaviour
 
     private CharacterController characterController;
     private Transform camTransform;
+    private PlayerMovement playerMovement; // [AJOUT] gère la seule gravité, le saut et l'accroupissement du joueur
 
     // Physique/move
     private Vector3 velocity; // uniquement Y ici; l’horizontal est géré par currentSpeed
@@ -143,6 +144,13 @@ public class ObjectInteraction : MonoBehaviour
                 originalHeight = characterController.height;
             }
 
+            // [AJOUT] PlayerMovement = seule gravité du joueur (plus de double gravité)
+            playerMovement = player.GetComponent<PlayerMovement>();
+            if (playerMovement == null)
+            {
+                Debug.LogWarning("PlayerMovement absent du joueur : ObjectInteraction applique sa propre gravité.");
+            }
+
             // [AJOUT] Trouve PlayerMovement sur le joueur (par son nom, sans dépendre de son code)
             foreach (MonoBehaviour mb in player.root.GetComponentsInChildren<MonoBehaviour>(true))
             {
@@ -205,7 +213,8 @@ public class ObjectInteraction : MonoBehaviour
         {
             if (mb == null || mb == this || pausedDuringRewind.Contains(mb)) continue;
             string typeName = mb.GetType().Name.ToLower();
-            if (typeName.Contains("look") || typeName.Contains("mouse"))
+            // [MODIFIÉ] + ton script de souris "CameraController"
+            if (typeName.Contains("look") || typeName.Contains("mouse") || typeName == "cameracontroller")
             {
                 pausedDuringRewind.Add(mb);
             }
@@ -251,7 +260,8 @@ public class ObjectInteraction : MonoBehaviour
         // Déplacement combiné (horizontal lissé + gravité)
         Vector3 fwd = PlanarForward();
         Vector3 horizontal = fwd * currentSpeed;
-        Vector3 vertical = new Vector3(0f, velocity.y, 0f);
+        // [MODIFIÉ] la gravité est appliquée par PlayerMovement s'il est présent
+        Vector3 vertical = playerMovement != null ? Vector3.zero : new Vector3(0f, velocity.y, 0f);
         // [AJOUT] pas de Move quand le controller est coupé (pendant le rewind PastEcho)
         if (characterController.enabled)
         {
@@ -381,6 +391,15 @@ public class ObjectInteraction : MonoBehaviour
     {
         if (characterController == null || isRewinding) return;
 
+        // [AJOUT] Avec PlayerMovement : on lit son état au lieu d'appliquer une 2e gravité
+        if (playerMovement != null)
+        {
+            isGrounded = playerMovement.IsGrounded;
+            if (isGrounded && playerMovement.VerticalVelocity <= 0f) hasStableJumped = false;
+            velocity.y = 0f;
+            return;
+        }
+
         isGrounded = characterController.isGrounded;
         if (isGrounded)
         {
@@ -452,6 +471,7 @@ public class ObjectInteraction : MonoBehaviour
         velocity = Vector3.zero;
         currentSpeed = 0f;
         targetSpeed = 0f;
+        if (playerMovement != null) playerMovement.ResetVerticalVelocity(); // [AJOUT]
     }
 
     // [MODIFIÉ] --- ImmunityPerk : reset de tous les perks en cours ---
@@ -649,9 +669,14 @@ public class ObjectInteraction : MonoBehaviour
     {
         // attends 1 frame pour laisser isGrounded se mettre à jour proprement
         yield return null;
-        if (characterController.isGrounded && playerTime - lastStableJumpRequest <= jumpBuffer)
+        // [MODIFIÉ] sol et saut passent par PlayerMovement s'il est présent
+        bool grounded = playerMovement != null ? playerMovement.IsGrounded : characterController.isGrounded;
+        if (grounded && playerTime - lastStableJumpRequest <= jumpBuffer)
         {
-            velocity.y = Mathf.Sqrt(2f * stableJumpForce * -Physics.gravity.y);
+            if (playerMovement != null)
+                playerMovement.Jump(stableJumpForce);
+            else
+                velocity.y = Mathf.Sqrt(2f * stableJumpForce * -Physics.gravity.y);
             hasStableJumped = true;
         }
     }
@@ -671,6 +696,14 @@ public class ObjectInteraction : MonoBehaviour
     {
         if (characterController == null) return;
 
+        // [AJOUT] avec PlayerMovement : même accroupissement fluide que Ctrl
+        if (playerMovement != null)
+        {
+            isCrouching = true;
+            playerMovement.SetTagCrouch(true);
+            return;
+        }
+
         // Éviter la double division de la hauteur
         if (!isCrouching && characterController.height == originalHeight)
         {
@@ -682,6 +715,14 @@ public class ObjectInteraction : MonoBehaviour
     private void StableCrouch()
     {
         if (characterController == null) return;
+
+        // [AJOUT] avec PlayerMovement : même accroupissement fluide que Ctrl
+        if (playerMovement != null)
+        {
+            isStableCrouching = true;
+            playerMovement.SetTagCrouch(true);
+            return;
+        }
 
         if (!isStableCrouching && characterController.height == originalHeight)
         {
@@ -696,8 +737,16 @@ public class ObjectInteraction : MonoBehaviour
 
         isCrouching = false;
         isStableCrouching = false;
-        characterController.height = originalHeight;
         standUpCoroutine = null;
+
+        // [AJOUT] avec PlayerMovement : il se relève dès qu'il y a la place au-dessus
+        if (playerMovement != null)
+        {
+            playerMovement.SetTagCrouch(false);
+            return;
+        }
+
+        characterController.height = originalHeight;
     }
 
     private void ResetStandUpTimer()
@@ -793,6 +842,7 @@ public class ObjectInteraction : MonoBehaviour
             // Réinitialiser la vélocité après le rewind
             velocity = Vector3.zero;
             currentSpeed = 0f; // [AJOUT] pas d'élan horizontal après le rewind
+            if (playerMovement != null) playerMovement.ResetVerticalVelocity(); // [AJOUT]
             characterController.Move(Vector3.zero);
         }
 

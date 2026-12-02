@@ -1,12 +1,24 @@
 using UnityEngine;
 using System.Collections;
 
+// PlayerMovement : contrôles clavier du joueur (ZQSD, Espace, Ctrl) + SEULE gravité du joueur.
+// ObjectInteraction (tags du regard) s'appuie dessus pour le saut, l'accroupissement et le sol.
 public class PlayerMovement : MonoBehaviour
 {
+    [Header("Déplacement (ZQSD)")]
     public float moveSpeed = 5f;
     public float crouchSpeed = 2.5f;
-    public float jumpForce = 5f;
-    public float gravity = -9.81f;
+
+    [Header("Saut (Espace) et gravité")]
+    public float jumpForce = 5f;      // hauteur du saut en mètres
+    public float gravity = -9.81f;    // [MODIFIÉ] c'est désormais la seule gravité appliquée au joueur
+
+    [Header("Accroupi (Ctrl)")]
+    public float crouchHeight = 1f;
+    [SerializeField] private float crouchTransitionDuration = 0.2f; // [AJOUT] durée de la transition (secondes)
+
+    [Header("Debug")]
+    [SerializeField] private bool logGroundState = false; // [MODIFIÉ] le log à chaque frame est maintenant désactivé par défaut
 
     private CharacterController characterController;
     private Vector3 velocity;
@@ -14,11 +26,20 @@ public class PlayerMovement : MonoBehaviour
     private bool isCrouching;
     private bool isJumping;
 
-    public float crouchHeight = 1f;
+    // [AJOUT] accroupissement demandé par un tag (Crouch / StableCrouch d'ObjectInteraction)
+    private bool tagCrouchRequested;
+
     private float originalHeight;
-    private float crouchCameraHeight = 0.85f;
-    private float standingCameraHeight = 1.7f;
+    private Vector3 originalCenter;            // [AJOUT] centre d'origine de la capsule
     private Transform cameraTransform;
+    private bool cameraIsChild;                // [AJOUT] la caméra ne bouge que si elle est enfant du joueur
+    private Vector3 standingCameraLocalPos;    // [MODIFIÉ] hauteur debout = position réelle de ta caméra au lancement
+    private Coroutine crouchRoutine;
+
+    // [AJOUT] Infos lisibles par les autres scripts (ObjectInteraction)
+    public bool IsGrounded { get { return isGrounded; } }
+    public bool IsCrouching { get { return isCrouching; } }
+    public float VerticalVelocity { get { return velocity.y; } }
 
     void Start()
     {
@@ -29,60 +50,81 @@ public class PlayerMovement : MonoBehaviour
             return;
         }
 
-        cameraTransform = Camera.main.transform;
-        if (cameraTransform == null)
+        originalHeight = characterController.height;
+        originalCenter = characterController.center;
+
+        // [MODIFIÉ] on vérifie la caméra AVANT de lire sa position (évite un crash si elle manque)
+        if (Camera.main == null)
         {
             Debug.LogError("Aucune caméra principale trouvée !");
-            return;
         }
-
-        originalHeight = characterController.height;
+        else
+        {
+            cameraTransform = Camera.main.transform;
+            cameraIsChild = cameraTransform.IsChildOf(transform);
+            standingCameraLocalPos = cameraTransform.localPosition;
+        }
     }
 
     void Update()
     {
+        if (characterController == null || !characterController.enabled) return;
+
+        // [MODIFIÉ] temps du joueur : pas affecté par SlowTime / FastTime / perks
+        float dt = ObjectInteraction.PlayerDeltaTime();
+
         CheckGrounded();
-        if (isGrounded)
+        // [MODIFIÉ] on ne colle au sol que si on descend : sinon le saut était annulé dès la frame suivante
+        if (isGrounded && velocity.y < 0f)
         {
             velocity.y = -2f;
             isJumping = false;
         }
 
-        HandleMovement();
         HandleCrouch();
         HandleJump();
-        AutoStandUp();
 
-        velocity.y += gravity * Time.deltaTime;
-        characterController.Move(velocity * Time.deltaTime);
+        velocity.y += gravity * dt;
+
+        // [MODIFIÉ] un seul Move par frame : déplacement ZQSD + gravité
+        Vector3 move = ReadMoveInput() * (isCrouching ? crouchSpeed : moveSpeed);
+        characterController.Move((move + Vector3.up * velocity.y) * dt);
     }
 
     void CheckGrounded()
     {
-        isGrounded = characterController.isGrounded ||
-                     Physics.Raycast(transform.position + Vector3.up * 0.1f, Vector3.down, characterController.height / 2 + 0.2f);
-        
-        Debug.Log("isGrounded: " + isGrounded + " | isJumping: " + isJumping + " | Velocity Y: " + velocity.y);
+        // [MODIFIÉ] rayon lancé depuis le bas réel de la capsule (marche quel que soit le centre du CharacterController)
+        Vector3 bottom = CapsuleBottom();
+        bool rayHit = Physics.Raycast(bottom + Vector3.up * 0.1f, Vector3.down, 0.3f,
+                                      Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+        isGrounded = characterController.isGrounded || rayHit;
+
+        if (logGroundState)
+        {
+            Debug.Log("isGrounded: " + isGrounded + " | isJumping: " + isJumping + " | Velocity Y: " + velocity.y);
+        }
     }
 
-    void HandleMovement()
+    // [MODIFIÉ] ne fait plus que lire les touches (le Move est fait une seule fois dans Update)
+    Vector3 ReadMoveInput()
     {
         Vector3 move = transform.right * Input.GetAxis("Horizontal") + transform.forward * Input.GetAxis("Vertical");
-        float currentSpeed = isCrouching ? crouchSpeed : moveSpeed;
-        characterController.Move(move * currentSpeed * Time.deltaTime);
+        if (move.sqrMagnitude > 1f) move.Normalize(); // [AJOUT] pas plus rapide en diagonale
+        return move;
     }
 
+    // [MODIFIÉ] Ctrl ET tags Crouch passent par ici : un seul système d'accroupissement
     void HandleCrouch()
     {
-        if (Input.GetKeyDown(KeyCode.LeftControl) && !isCrouching)
+        bool wantCrouch = Input.GetKey(KeyCode.LeftControl) || tagCrouchRequested;
+
+        if (wantCrouch && !isCrouching)
         {
-            isCrouching = true;
-            ChangePlayerHeight(crouchHeight, crouchCameraHeight);
+            SetCrouched(true);
         }
-        else if (Input.GetKeyUp(KeyCode.LeftControl) && isCrouching && CanStandUp())
+        else if (!wantCrouch && isCrouching && CanStandUp())
         {
-            isCrouching = false;
-            ChangePlayerHeight(originalHeight, standingCameraHeight);
+            SetCrouched(false); // se relève tout seul dès que rien ne bloque au-dessus
         }
     }
 
@@ -90,56 +132,97 @@ public class PlayerMovement : MonoBehaviour
     {
         if (isGrounded && Input.GetKeyDown(KeyCode.Space) && !isCrouching)
         {
-            velocity.y = Mathf.Sqrt(jumpForce * -2f * gravity);
-            isJumping = true;
-            Debug.Log("Jump executed! Velocity Y: " + velocity.y);
+            Jump(jumpForce);
         }
     }
 
-    void AutoStandUp()
+    // [AJOUT] --- Commandes utilisées par ObjectInteraction ---
+
+    // Saut d'une hauteur donnée (en mètres) : Espace et tag StableJump
+    public void Jump(float height)
     {
-        if (isCrouching && CanStandUp() && !Input.GetKey(KeyCode.LeftControl))
-        {
-            isCrouching = false;
-            ChangePlayerHeight(originalHeight, standingCameraHeight);
-        }
+        velocity.y = Mathf.Sqrt(Mathf.Max(height, 0f) * -2f * gravity);
+        isJumping = true;
     }
 
-    void ChangePlayerHeight(float targetHeight, float targetCameraHeight)
+    // Annule la vitesse verticale (après Teleport ou PastEcho)
+    public void ResetVerticalVelocity()
     {
-        StartCoroutine(SmoothCrouchTransition(targetHeight, targetCameraHeight));
+        velocity.y = 0f;
+        isJumping = false;
     }
 
-    IEnumerator SmoothCrouchTransition(float targetHeight, float targetCameraHeight)
+    // Accroupissement demandé par un tag (Crouch / StableCrouch)
+    public void SetTagCrouch(bool crouch)
+    {
+        tagCrouchRequested = crouch;
+    }
+
+    // --- Accroupissement ---
+
+    void SetCrouched(bool crouch)
+    {
+        isCrouching = crouch;
+        if (crouchRoutine != null) StopCoroutine(crouchRoutine);
+        crouchRoutine = StartCoroutine(SmoothCrouchTransition(crouch ? crouchHeight : originalHeight));
+    }
+
+    // [MODIFIÉ] les pieds restent au sol : le centre est recalculé pour que seul le haut de la capsule bouge
+    IEnumerator SmoothCrouchTransition(float targetHeight)
     {
         float startHeight = characterController.height;
-        float startCameraHeight = cameraTransform.localPosition.y;
+        float startCamY = cameraTransform != null ? cameraTransform.localPosition.y : 0f;
+        float targetCamY = standingCameraLocalPos.y - (originalHeight - targetHeight);
+        float duration = Mathf.Max(crouchTransitionDuration, 0.01f);
         float time = 0f;
-        float duration = 0.2f;
 
         while (time < duration)
         {
-            time += Time.deltaTime;
-            characterController.height = Mathf.Lerp(startHeight, targetHeight, time / duration);
-            characterController.center = new Vector3(0, characterController.height / 2, 0);
-            cameraTransform.localPosition = new Vector3(0, Mathf.Lerp(startCameraHeight, targetCameraHeight, time / duration), 0);
+            time += ObjectInteraction.PlayerDeltaTime();
+            float k = Mathf.Clamp01(time / duration);
+            ApplyHeight(Mathf.Lerp(startHeight, targetHeight, k));
+            MoveCamera(Mathf.Lerp(startCamY, targetCamY, k));
             yield return null;
         }
 
-        characterController.height = targetHeight;
-        characterController.center = new Vector3(0, targetHeight / 2, 0);
-        cameraTransform.localPosition = new Vector3(0, targetCameraHeight, 0);
-        characterController.Move(Vector3.down * 0.2f);
+        ApplyHeight(targetHeight);
+        MoveCamera(targetCamY);
+        crouchRoutine = null;
     }
 
+    void ApplyHeight(float h)
+    {
+        characterController.height = h;
+        characterController.center = new Vector3(
+            originalCenter.x,
+            originalCenter.y - (originalHeight - h) * 0.5f,
+            originalCenter.z);
+    }
+
+    void MoveCamera(float localY)
+    {
+        if (cameraTransform == null || !cameraIsChild) return;
+        Vector3 p = cameraTransform.localPosition;      // [MODIFIÉ] garde X et Z de ta caméra
+        cameraTransform.localPosition = new Vector3(p.x, localY, p.z);
+    }
+
+    // [MODIFIÉ] vérifie la place au-dessus de la tête depuis le haut réel de la capsule
     bool CanStandUp()
     {
-        float checkHeight = originalHeight - crouchHeight;
-        Vector3 rayOrigin = transform.position + Vector3.up * crouchHeight;
-        float rayDistance = checkHeight;
+        float scaleY = transform.lossyScale.y;
+        Vector3 origin = CapsuleBottom() + Vector3.up * (characterController.height * scaleY - 0.05f);
+        float distance = (originalHeight - characterController.height) * scaleY + 0.1f;
+        if (distance <= 0.1f) return true;
+        return !Physics.Raycast(origin, Vector3.up, distance,
+                                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+    }
 
-        bool obstacleAbove = Physics.Raycast(rayOrigin, Vector3.up, rayDistance);
-        return !obstacleAbove;
+    // [AJOUT] bas de la capsule dans le monde
+    Vector3 CapsuleBottom()
+    {
+        float scaleY = transform.lossyScale.y;
+        Vector3 center = transform.TransformPoint(characterController.center);
+        return center - Vector3.up * (characterController.height * 0.5f * scaleY);
     }
 
     void OnDrawGizmos()
@@ -151,6 +234,7 @@ public class PlayerMovement : MonoBehaviour
         }
 
         Gizmos.color = Color.red;
-        Gizmos.DrawLine(transform.position, transform.position + Vector3.down * (characterController.height / 2 + 0.1f));
+        Vector3 bottom = CapsuleBottom();
+        Gizmos.DrawLine(bottom + Vector3.up * 0.1f, bottom + Vector3.down * 0.2f);
     }
 }
