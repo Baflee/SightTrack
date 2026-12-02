@@ -110,8 +110,24 @@ MonoBehaviour:
   player: {fileID: 1702051774770447420}
   raycastRange: 10000
   minimumDistance: 2
-  teleportOffset: 1.5
   rewindFrames: 1000
+  maxForwardSpeed: 6
+  maxBackwardSpeed: 15
+  accel: 14
+  decel: 18
+  teleportCooldown: 0.3
+  teleportLandingMargin: 0.05
+  teleportFrontDistance: 0.5
+  extraPauseDuringRewind: []
+  slowTimeScale: 0.3
+  fastTimeSpeed: 4
+  slowPerkScale: 0.3
+  fastPerkSpeed: 4
+  perkDuration: 20
+  showTagHud: 1
+  rewindDuration: 1.2
+  stableJumpForce: 10
+  jumpBuffer: 0.08
 --- !u!114 &1439474792855011154
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -170,7 +186,12 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   mouseXInputName: Mouse X
   mouseYInputName: Mouse Y
-  mouseSensitivity: 50.1
+  lookSensitivity: 2
+  sensitivityStep: 0.25
+  minSensitivity: 0.25
+  maxSensitivity: 10
+  invertY: 0
+  smoothing: 0
 --- !u!1 &5965494855584507910
 GameObject:
   m_ObjectHideFlags: 0
@@ -184,7 +205,7 @@ GameObject:
   - component: {fileID: 6744071205626073067}
   - component: {fileID: 3013541552202017015}
   m_Layer: 0
-  m_Name: Player
+  m_Name: Player 1
   m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
@@ -231,6 +252,8 @@ MonoBehaviour:
   jumpForce: 5
   gravity: -9.81
   crouchHeight: 1
+  crouchTransitionDuration: 0.2
+  logGroundState: 0
 --- !u!143 &3013541552202017015
 CharacterController:
   m_ObjectHideFlags: 0

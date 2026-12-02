@@ -475,7 +475,10 @@ PrefabInstance:
     - {fileID: 4715184334987418964, guid: d7416b2e011edd54a8afa951fec90c11, type: 3}
     m_RemovedGameObjects: []
     m_AddedGameObjects: []
-    m_AddedComponents: []
+    m_AddedComponents:
+    - targetCorrespondingSourceObject: {fileID: 7729897625142997696, guid: d7416b2e011edd54a8afa951fec90c11, type: 3}
+      insertIndex: -1
+      addedObject: {fileID: 1703414120}
   m_SourcePrefab: {fileID: 100100000, guid: d7416b2e011edd54a8afa951fec90c11, type: 3}
 --- !u!1 &142336620
 GameObject:
@@ -3590,6 +3593,35 @@ Transform:
   m_Children: []
   m_Father: {fileID: 1241476278}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!1 &1703414113 stripped
+GameObject:
+  m_CorrespondingSourceObject: {fileID: 7729897625142997696, guid: d7416b2e011edd54a8afa951fec90c11, type: 3}
+  m_PrefabInstance: {fileID: 99325015}
+  m_PrefabAsset: {fileID: 0}
+--- !u!114 &1703414120
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1703414113}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: b41a3dc9b67b64446baa839551369768, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  playerMovement: {fileID: 0}
+  characterController: {fileID: 0}
+  walkSpeedReference: 5
+  bobFrequency: 9
+  bobVertical: 0.045
+  bobHorizontal: 0.025
+  maxSpeedFactor: 1.6
+  crouchAmplitudeFactor: 0.6
+  crouchFrequencyFactor: 0.7
+  breathCycleSeconds: 4
+  breathAmplitude: 0.008
+  blendSpeed: 6
 --- !u!1 &1761446391
 GameObject:
   m_ObjectHideFlags: 0
