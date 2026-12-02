@@ -9,6 +9,22 @@ public class PlayerMovement : MonoBehaviour
     public float moveSpeed = 5f;
     public float crouchSpeed = 2.5f;
 
+    // [AJOUT] Sprint (Shift gauche maintenu)
+    [Header("Sprint (Shift)")]
+    [SerializeField] private float sprintSpeed = 8f;            // vitesse en sprint (m/s)
+    [SerializeField] private float speedChangeRate = 20f;       // passage marche <-> sprint (m/s par seconde)
+    [SerializeField] private bool sprintOnlyForward = true;     // sprint seulement en avançant (Z), pas en reculant ni en pas chassé
+
+    // [AJOUT] Endurance : le sprint s'épuise et se recharge
+    [Header("Endurance")]
+    [SerializeField] private float maxStamina = 100f;
+    [SerializeField] private float staminaDrain = 20f;          // perte par seconde en sprint (100 / 20 = 5 s de sprint)
+    [SerializeField] private float staminaRegen = 15f;          // regain par seconde au repos
+    [SerializeField] private float regenDelay = 1f;             // pause avant que la recharge commence (secondes)
+    [SerializeField] private float exhaustedThreshold = 30f;    // à bout de souffle : sprint bloqué jusqu'à ce niveau
+    [SerializeField] private float jumpStaminaCost = 15f;       // [AJOUT] coût d'un saut (Espace) ; pas de saut si pas assez
+    [SerializeField] private bool showStaminaBar = true;        // barre en bas à gauche de l'écran
+
     [Header("Saut (Espace) et gravité")]
     public float jumpForce = 5f;      // hauteur du saut en mètres
     public float gravity = -9.81f;    // [MODIFIÉ] c'est désormais la seule gravité appliquée au joueur
@@ -25,6 +41,14 @@ public class PlayerMovement : MonoBehaviour
     private bool isGrounded;
     private bool isCrouching;
     private bool isJumping;
+    private bool isSprinting;                  // [AJOUT]
+    private float currentMoveSpeed;            // [AJOUT] vitesse lissée (marche / sprint / accroupi)
+
+    // [AJOUT] Endurance
+    private float stamina;
+    private float regenTimer = 0f;             // temps écoulé depuis la fin du sprint
+    private bool isExhausted = false;          // vrai après avoir vidé la barre
+    private float barAlpha = 0f;               // la barre apparaît/disparaît en fondu
 
     // [AJOUT] accroupissement demandé par un tag (Crouch / StableCrouch d'ObjectInteraction)
     private bool tagCrouchRequested;
@@ -40,6 +64,9 @@ public class PlayerMovement : MonoBehaviour
     public bool IsGrounded { get { return isGrounded; } }
     public bool IsCrouching { get { return isCrouching; } }
     public float VerticalVelocity { get { return velocity.y; } }
+    public bool IsSprinting { get { return isSprinting; } } // [AJOUT]
+    public float Stamina01 { get { return maxStamina > 0f ? stamina / maxStamina : 0f; } } // [AJOUT] 0 à 1
+    public bool IsExhausted { get { return isExhausted; } } // [AJOUT]
 
     void Start()
     {
@@ -52,6 +79,8 @@ public class PlayerMovement : MonoBehaviour
 
         originalHeight = characterController.height;
         originalCenter = characterController.center;
+        currentMoveSpeed = moveSpeed; // [AJOUT]
+        stamina = maxStamina;         // [AJOUT] endurance pleine au départ
 
         // [MODIFIÉ] on vérifie la caméra AVANT de lire sa position (évite un crash si elle manque)
         if (Camera.main == null)
@@ -87,7 +116,13 @@ public class PlayerMovement : MonoBehaviour
         velocity.y += gravity * dt;
 
         // [MODIFIÉ] un seul Move par frame : déplacement ZQSD + gravité
-        Vector3 move = ReadMoveInput() * (isCrouching ? crouchSpeed : moveSpeed);
+        // [MODIFIÉ] vitesse lissée : accroupi, marche ou sprint
+        Vector3 input = ReadMoveInput();
+        UpdateSprint(input);
+        UpdateStamina(dt); // [AJOUT]
+        float targetSpeed = isCrouching ? crouchSpeed : (isSprinting ? sprintSpeed : moveSpeed);
+        currentMoveSpeed = Mathf.MoveTowards(currentMoveSpeed, targetSpeed, speedChangeRate * dt);
+        Vector3 move = input * currentMoveSpeed;
         characterController.Move((move + Vector3.up * velocity.y) * dt);
     }
 
@@ -113,6 +148,73 @@ public class PlayerMovement : MonoBehaviour
         return move;
     }
 
+    // [AJOUT] Sprint : Shift gauche maintenu, pas accroupi, et en avançant si sprintOnlyForward
+    void UpdateSprint(Vector3 input)
+    {
+        bool shiftHeld = Input.GetKey(KeyCode.LeftShift);
+        bool moving = input.sqrMagnitude > 0.01f;
+        bool forwardOk = !sprintOnlyForward || Input.GetAxis("Vertical") > 0.1f;
+        // [MODIFIÉ] pas de sprint à bout de souffle ni avec une barre vide
+        isSprinting = shiftHeld && moving && forwardOk && !isCrouching && !isExhausted && stamina > 0f;
+    }
+
+    // [AJOUT] Endurance : se vide en sprint, se recharge après une courte pause
+    void UpdateStamina(float dt)
+    {
+        if (isSprinting)
+        {
+            stamina = Mathf.Max(stamina - staminaDrain * dt, 0f);
+            regenTimer = 0f;
+            if (stamina <= 0f)
+            {
+                isExhausted = true;   // à bout de souffle
+                isSprinting = false;
+            }
+        }
+        else
+        {
+            regenTimer += dt;
+            if (regenTimer >= regenDelay)
+            {
+                stamina = Mathf.Min(stamina + staminaRegen * dt, maxStamina);
+            }
+        }
+
+        // On reprend son souffle : sprint de nouveau possible au-dessus du seuil
+        if (isExhausted && stamina >= Mathf.Min(exhaustedThreshold, maxStamina))
+        {
+            isExhausted = false;
+        }
+    }
+
+    // [AJOUT] Barre d'endurance en bas à gauche (visible seulement quand elle n'est pas pleine)
+    void OnGUI()
+    {
+        if (!showStaminaBar || maxStamina <= 0f) return;
+
+        float targetAlpha = (stamina < maxStamina - 0.01f || isSprinting) ? 1f : 0f;
+        barAlpha = Mathf.MoveTowards(barAlpha, targetAlpha, Time.unscaledDeltaTime * 3f);
+        if (barAlpha <= 0f) return;
+
+        float width = 240f;
+        float height = 10f;
+        float x = 24f;                    // [MODIFIÉ] en bas à gauche
+        float y = Screen.height - 34f;
+        float fill = Mathf.Clamp01(stamina / maxStamina);
+
+        Color previous = GUI.color;
+
+        // Fond
+        GUI.color = new Color(0f, 0f, 0f, 0.5f * barAlpha);
+        GUI.DrawTexture(new Rect(x - 2f, y - 2f, width + 4f, height + 4f), Texture2D.whiteTexture);
+
+        // Remplissage : blanc normal, rouge à bout de souffle
+        GUI.color = isExhausted ? new Color(1f, 0.35f, 0.35f, barAlpha) : new Color(1f, 1f, 1f, 0.85f * barAlpha);
+        GUI.DrawTexture(new Rect(x, y, width * fill, height), Texture2D.whiteTexture);
+
+        GUI.color = previous;
+    }
+
     // [MODIFIÉ] Ctrl ET tags Crouch passent par ici : un seul système d'accroupissement
     void HandleCrouch()
     {
@@ -132,6 +234,17 @@ public class PlayerMovement : MonoBehaviour
     {
         if (isGrounded && Input.GetKeyDown(KeyCode.Space) && !isCrouching)
         {
+            // [AJOUT] le saut coûte de l'endurance : impossible si la réserve est trop basse
+            if (stamina < jumpStaminaCost) return;
+
+            stamina -= jumpStaminaCost;
+            regenTimer = 0f;                      // la recharge repart de zéro après un saut
+            if (stamina <= 0f)
+            {
+                stamina = 0f;
+                isExhausted = true;
+            }
+
             Jump(jumpForce);
         }
     }
