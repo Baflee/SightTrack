@@ -1,10 +1,12 @@
 using UnityEngine;
 
-// HeadBob : la caméra ondule en marchant et respire à l'arrêt.
-// À placer sur la CAMÉRA (enfant du Player). Ne touche qu'à la position locale de la caméra,
-// jamais à sa rotation : aucun conflit avec CameraController, PlayerMovement ou ObjectInteraction.
-// Tourne avant les autres scripts pour retirer l'oscillation de la frame précédente,
-// puis la réapplique en LateUpdate, après tout le monde.
+// HeadBob : mouvement de marche de la caméra, pensé comme un CORPS qui marche.
+// À placer sur la CAMÉRA (enfant du Player).
+// [MODIFIÉ] La tête est collée au corps : elle ne pivote plus seule.
+// Le mouvement vient de l'axe des épaules : léger balancement gauche / droite à chaque foulée,
+// accentué en courant, avec une très petite montée / descente et une inclinaison minime des épaules.
+// L'oscillation est retirée au début de chaque frame puis réappliquée à la fin :
+// aucun conflit avec CameraController (souris), PlayerMovement ou ObjectInteraction.
 [DefaultExecutionOrder(-100)]
 public class HeadBob : MonoBehaviour
 {
@@ -12,30 +14,45 @@ public class HeadBob : MonoBehaviour
     [SerializeField] private PlayerMovement playerMovement;
     [SerializeField] private CharacterController characterController;
 
-    [Header("Marche")]
-    [SerializeField] private float walkSpeedReference = 5f;   // vitesse à laquelle le bob est "normal" (m/s)
-    [SerializeField] private float bobFrequency = 9f;          // vitesse de l'ondulation à vitesse normale
-    [SerializeField] private float bobVertical = 0.045f;       // amplitude haut/bas (mètres)
-    [SerializeField] private float bobHorizontal = 0.025f;     // amplitude gauche/droite (mètres)
-    [SerializeField] private float maxSpeedFactor = 1.6f;      // limite le bob quand on va très vite (Backward)
+    // [MODIFIÉ] Champs renommés : Unity prend ces nouvelles valeurs au lieu des anciennes
+    [Header("Rythme")]
+    [SerializeField] private float walkSpeedReference = 5f;   // vitesse de marche "normale" (m/s)
+    [SerializeField] private float walkStepsPerSecond = 1.9f; // pas par seconde en marchant
+    [SerializeField] private float runStepsPerSecond = 2.6f;  // pas par seconde en sprint
+
+    [Header("Marche (épaules)")]
+    [SerializeField] private float walkShoulderSway = 0.012f; // balancement gauche / droite (mètres)
+    [SerializeField] private float walkBounce = 0.008f;       // montée / descente (mètres)
+    [SerializeField] private float walkShoulderTilt = 0.2f;   // inclinaison des épaules (degrés, minime)
+
+    [Header("Course (Shift)")]
+    [SerializeField] private float runShoulderSway = 0.03f;   // balancement accentué en courant
+    [SerializeField] private float runBounce = 0.016f;
+    [SerializeField] private float runShoulderTilt = 0.5f;
 
     [Header("Accroupi")]
-    [SerializeField] private float crouchAmplitudeFactor = 0.6f;
-    [SerializeField] private float crouchFrequencyFactor = 0.7f;
+    [SerializeField] private float crouchFactor = 0.6f;       // mouvement réduit accroupi
 
     [Header("Respiration (à l'arrêt)")]
-    [SerializeField] private float breathCycleSeconds = 4f;    // une inspiration + expiration
-    [SerializeField] private float breathAmplitude = 0.008f;   // très léger (mètres)
+    [SerializeField] private float breathCycleSeconds = 4f;
+    [SerializeField] private float breathAmplitude = 0.006f;  // mètres
 
     [Header("Transitions")]
-    [SerializeField] private float blendSpeed = 6f;            // vitesse de passage marche <-> arrêt
+    [SerializeField] private float blendSpeed = 4f;           // passage arrêt <-> marche
+    [SerializeField] private float runBlendSpeed = 3f;        // passage marche <-> course
+    [SerializeField] private float smoothing = 10f;           // adoucit le mouvement
 
-    private Vector3 appliedOffset = Vector3.zero;  // décalage appliqué à la frame précédente
-    private Vector3 lastPlayerPosition;
+    private Vector3 appliedOffset = Vector3.zero;
+    private Quaternion appliedRotation = Quaternion.identity;
+
     private Transform playerTransform;
-    private float bobPhase = 0f;
+    private Vector3 lastPlayerPosition;
+    private float stridePhase = 0f;   // un tour complet = 2 pas (pied gauche + pied droit)
     private float breathPhase = 0f;
-    private float moveWeight = 0f;                 // 0 = arrêt, 1 = marche
+    private float moveWeight = 0f;    // 0 = arrêt, 1 = en mouvement
+    private float runWeight = 0f;     // 0 = marche, 1 = course
+    private Vector3 smoothedOffset = Vector3.zero;
+    private float smoothedTilt = 0f;
 
     private void Start()
     {
@@ -55,21 +72,16 @@ public class HeadBob : MonoBehaviour
         lastPlayerPosition = playerTransform.position;
     }
 
-    // Avant tous les autres scripts : on retire l'oscillation de la frame précédente,
-    // pour que les autres scripts travaillent sur la vraie position de la caméra.
     private void Update()
     {
-        transform.localPosition -= appliedOffset;
-        appliedOffset = Vector3.zero;
+        RemoveApplied();
     }
 
-    // Après tous les autres scripts : on calcule et on applique la nouvelle oscillation.
     private void LateUpdate()
     {
         float dt = ObjectInteraction.PlayerDeltaTime(); // pas affecté par SlowTime / FastTime
         if (dt <= 0f) return;
 
-        // Vitesse horizontale réelle du joueur (ZQSD ou tags du regard)
         Vector3 delta = playerTransform.position - lastPlayerPosition;
         lastPlayerPosition = playerTransform.position;
         delta.y = 0f;
@@ -79,45 +91,69 @@ public class HeadBob : MonoBehaviour
         bool grounded = playerMovement == null || playerMovement.IsGrounded;
         bool crouching = playerMovement != null && playerMovement.IsCrouching;
 
-        // Téléportation ou rembobinage : vitesse irréaliste sur une frame, on l'ignore
-        if (speed > 30f || !controllerActive) speed = 0f;
+        // Sprint (Shift) ou vitesse nettement au-dessus de la marche (tag Backward…)
+        bool running = (playerMovement != null && playerMovement.IsSprinting) || speed > walkSpeedReference * 1.3f;
 
-        // Marche ou arrêt (transition douce)
-        float targetWeight = (grounded && speed > 0.3f) ? 1f : 0f;
-        moveWeight = Mathf.MoveTowards(moveWeight, targetWeight, blendSpeed * dt);
+        if (speed > 30f || !controllerActive) speed = 0f; // téléportation / rembobinage
 
-        // --- Ondulation de marche ---
-        float speedFactor = Mathf.Clamp(speed / Mathf.Max(walkSpeedReference, 0.01f), 0f, maxSpeedFactor);
-        float freq = bobFrequency * (crouching ? crouchFrequencyFactor : 1f);
-        float amp = crouching ? crouchAmplitudeFactor : 1f;
+        moveWeight = Mathf.MoveTowards(moveWeight, (grounded && speed > 0.3f) ? 1f : 0f, blendSpeed * dt);
+        runWeight = Mathf.MoveTowards(runWeight, running ? 1f : 0f, runBlendSpeed * dt);
 
-        if (moveWeight > 0f)
-        {
-            bobPhase += dt * freq * Mathf.Max(speedFactor, 0.5f);
-        }
+        // --- Rythme des pas ---
+        float cadence = Mathf.Lerp(walkStepsPerSecond, runStepsPerSecond, runWeight);
+        if (moveWeight > 0f) stridePhase += dt * cadence * Mathf.PI; // 2 pas = 2π
 
-        // Le haut/bas va deux fois plus vite que le gauche/droite : un pas à chaque creux
-        float bobX = Mathf.Sin(bobPhase) * bobHorizontal * amp * speedFactor;
-        float bobY = Mathf.Sin(bobPhase * 2f) * bobVertical * amp * speedFactor;
+        // --- Amplitudes : marche -> course ---
+        float crouchK = crouching ? crouchFactor : 1f;
+        float sway = Mathf.Lerp(walkShoulderSway, runShoulderSway, runWeight) * crouchK;
+        float bounce = Mathf.Lerp(walkBounce, runBounce, runWeight) * crouchK;
+        float tilt = Mathf.Lerp(walkShoulderTilt, runShoulderTilt, runWeight) * crouchK;
+
+        float side = Mathf.Sin(stridePhase);              // le corps passe d'un pied d'appui à l'autre
+        float step = Mathf.Cos(stridePhase * 2f);         // un rebond par pas
+
+        // Le corps se déplace vers le pied d'appui ; les épaules s'inclinent très légèrement avec lui
+        float x = side * sway;
+        float y = -step * bounce;
+        float z = -side * tilt;
 
         // --- Respiration à l'arrêt ---
         breathPhase += dt * (2f * Mathf.PI / Mathf.Max(breathCycleSeconds, 0.5f));
-        float breathY = Mathf.Sin(breathPhase) * breathAmplitude * (crouching ? 0.8f : 1f);
+        float breathY = Mathf.Sin(breathPhase) * breathAmplitude;
 
-        // Mélange : marche quand on bouge, respiration quand on est immobile
-        Vector3 offset = new Vector3(bobX * moveWeight, bobY * moveWeight + breathY * (1f - moveWeight), 0f);
+        float w = moveWeight;
+        Vector3 targetOffset = new Vector3(x * w, y * w + breathY * (1f - w), 0f);
+        float targetTilt = z * w;
 
-        // Pas d'oscillation pendant le rembobinage (controller coupé)
-        if (!controllerActive) offset = Vector3.zero;
+        if (!controllerActive)
+        {
+            targetOffset = Vector3.zero;
+            targetTilt = 0f;
+        }
 
-        transform.localPosition += offset;
-        appliedOffset = offset;
+        float k = 1f - Mathf.Exp(-smoothing * dt);
+        smoothedOffset = Vector3.Lerp(smoothedOffset, targetOffset, k);
+        smoothedTilt = Mathf.Lerp(smoothedTilt, targetTilt, k);
+
+        // Seule rotation : la petite inclinaison des épaules (aucun pivot ni hochement de tête)
+        Quaternion rot = controllerActive ? Quaternion.Euler(0f, 0f, smoothedTilt) : Quaternion.identity;
+
+        transform.localPosition += smoothedOffset;
+        transform.localRotation = transform.localRotation * rot;
+        appliedOffset = smoothedOffset;
+        appliedRotation = rot;
     }
 
-    // Si le script est désactivé, la caméra revient exactement à sa place
-    private void OnDisable()
+    private void RemoveApplied()
     {
         transform.localPosition -= appliedOffset;
+        transform.localRotation = transform.localRotation * Quaternion.Inverse(appliedRotation);
         appliedOffset = Vector3.zero;
+        appliedRotation = Quaternion.identity;
+    }
+
+    private void OnDisable()
+    {
+        RemoveApplied();
     }
 }
