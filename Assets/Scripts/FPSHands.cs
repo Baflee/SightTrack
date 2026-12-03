@@ -38,6 +38,14 @@ public class FPSHands : MonoBehaviour
     [SerializeField] private float airLag = 0.004f;              // les mains "traînent" selon la vitesse verticale
     [SerializeField] private float landingDip = 0.045f;          // creux à l'atterrissage (mètres)
 
+    // [AJOUT] Baisser / lever les mains (style Cyberpunk) avec V
+    [Header("Mains baissées (touche V)")]
+    [SerializeField] private KeyCode lowerKey = KeyCode.V;
+    [SerializeField] private bool startLowered = false;          // mains baissées au lancement
+    [SerializeField] private float lowerDuration = 0.35f;        // durée du mouvement (secondes)
+    [SerializeField] private Vector3 loweredOffset = new Vector3(0.04f, -0.38f, -0.12f); // le long du corps, hors champ
+    [SerializeField] private Vector3 loweredRotation = new Vector3(55f, 0f, 10f);        // poignets tournés vers le bas
+
     [Header("Respiration")]
     [SerializeField] private float breathAmount = 0.004f;
     [SerializeField] private float breathCycleSeconds = 4f;
@@ -57,6 +65,13 @@ public class FPSHands : MonoBehaviour
     private float landingVelocity;
     private bool wasGrounded = true;
     private Vector3 lastPlayerPosition;
+
+    // [AJOUT] Mains baissées
+    private bool handsLowered;
+    private float lowerProgress;   // 0 = levées, 1 = baissées
+
+    public bool HandsLowered { get { return handsLowered; } }
+    public void SetHandsLowered(bool lowered) { handsLowered = lowered; } // utilisable par d'autres scripts
 
     private void Start()
     {
@@ -80,6 +95,10 @@ public class FPSHands : MonoBehaviour
 
         PrepareHand(rightHand);
         PrepareHand(leftHand);
+
+        // [AJOUT]
+        handsLowered = startLowered;
+        lowerProgress = startLowered ? 1f : 0f;
     }
 
     private void LateUpdate()
@@ -88,6 +107,14 @@ public class FPSHands : MonoBehaviour
         if (dt <= 0f) return;
 
         bool controllerActive = characterController == null || characterController.enabled;
+
+        // [AJOUT] V : baisse / lève les mains (pas pendant le rembobinage)
+        if (controllerActive && Input.GetKeyDown(lowerKey))
+        {
+            handsLowered = !handsLowered;
+        }
+        lowerProgress = Mathf.MoveTowards(lowerProgress, handsLowered ? 1f : 0f, dt / Mathf.Max(lowerDuration, 0.01f));
+        float lowerWeight = Mathf.SmoothStep(0f, 1f, lowerProgress); // départ et arrivée en douceur
 
         // --- Balancement souris (les mains "traînent" derrière le regard) ---
         float mx = 0f, my = 0f;
@@ -142,12 +169,46 @@ public class FPSHands : MonoBehaviour
         float breath = Mathf.Sin(breathPhase) * breathAmount * (1f - moveWeight);
 
         // --- Application ---
-        Vector3 common = swayPos + bob + sprintOffset * sprintWeight
+        // [MODIFIÉ] mains baissées : la pose de sprint s'efface, les mains descendent le long du corps
+        float raised = 1f - lowerWeight;
+        Vector3 common = swayPos + bob + sprintOffset * (sprintWeight * raised)
                          + new Vector3(0f, verticalLag + landingOffset + breath, 0f);
-        Vector3 commonRot = swayRot + new Vector3(sprintTilt * sprintWeight, 0f, 0f);
+        Vector3 commonRot = swayRot + new Vector3(sprintTilt * sprintWeight * raised, 0f, 0f);
 
-        ApplyPose(rightHand, rightHandPosition, rightHandRotation, common, commonRot, 1f);
-        ApplyPose(leftHand, leftHandPosition, leftHandRotation, common, commonRot, -1f);
+        ApplyPose(rightHand, rightHandPosition, rightHandRotation, common + LoweredOffset(1f) * lowerWeight,
+                  commonRot + LoweredRotation(1f) * lowerWeight, 1f);
+        ApplyPose(leftHand, leftHandPosition, leftHandRotation, common + LoweredOffset(-1f) * lowerWeight,
+                  commonRot + LoweredRotation(-1f) * lowerWeight, -1f);
+
+        // [AJOUT] mains complètement baissées : on les cache (rien ne dépasse en bas de l'écran)
+        SetHandsVisible(lowerProgress < 0.999f);
+    }
+
+    // [AJOUT] Décalage "mains baissées", en miroir pour la main gauche
+    private Vector3 LoweredOffset(float side)
+    {
+        return new Vector3(loweredOffset.x * side, loweredOffset.y, loweredOffset.z);
+    }
+
+    private Vector3 LoweredRotation(float side)
+    {
+        return new Vector3(loweredRotation.x, loweredRotation.y * side, loweredRotation.z * side);
+    }
+
+    private bool handsVisible = true;
+
+    private void SetHandsVisible(bool visible)
+    {
+        if (visible == handsVisible) return;
+        handsVisible = visible;
+        foreach (Transform hand in new Transform[] { leftHand, rightHand })
+        {
+            if (hand == null) continue;
+            foreach (Renderer rend in hand.GetComponentsInChildren<Renderer>(true))
+            {
+                rend.enabled = visible;
+            }
+        }
     }
 
     private void ApplyPose(Transform hand, Vector3 basePos, Vector3 baseRot, Vector3 offset, Vector3 rotOffset, float side)
