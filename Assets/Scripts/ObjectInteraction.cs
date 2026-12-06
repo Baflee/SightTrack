@@ -44,6 +44,8 @@ public class ObjectInteraction : MonoBehaviour
     // [MODIFIÉ] x2 -> x4 (champ renommé pour la même raison)
     [SerializeField] private float fastPerkSpeed = 4f;     // vitesse du monde pendant FastTimePerk (4 = x4)
     [SerializeField] private float perkDuration = 20f;     // durée d'un perk en secondes réelles
+    // [AJOUT] Tags SlowTimePerkConsume / FastTimePerkConsume : même effet, mais le bloc disparaît quand on le regarde
+    [SerializeField] private float consumeVanishDuration = 0.2f; // le bloc rétrécit puis disparaît (secondes)
 
     // [MODIFIÉ] ImmunityPerk = tag STOP : annule instantanément les perks en cours.
     // Plus de durée ni de liste de tags bloqués : rien n'est bloqué pour la suite.
@@ -339,6 +341,18 @@ public class ObjectInteraction : MonoBehaviour
                     // [MODIFIÉ] idem : bloqué à 20 s tant qu'on regarde
                     StartTimePerk(fastPerkSpeed, "FastTimePerk");
                 }
+                // [AJOUT] SlowTimePerkConsume : le bloc disparaît, le monde ralentit 20 s
+                else if (hit.collider.CompareTag("SlowTimePerkConsume"))
+                {
+                    ConsumePerkBlock(hit.collider);
+                    StartTimePerk(slowPerkScale, "SlowTimePerkConsume");
+                }
+                // [AJOUT] FastTimePerkConsume : le bloc disparaît, le monde accélère 20 s
+                else if (hit.collider.CompareTag("FastTimePerkConsume"))
+                {
+                    ConsumePerkBlock(hit.collider);
+                    StartTimePerk(fastPerkSpeed, "FastTimePerkConsume");
+                }
                 else if (hit.collider.CompareTag("Backward"))
                 {
                     targetSpeed = -maxBackwardSpeed;
@@ -619,6 +633,38 @@ public class ObjectInteraction : MonoBehaviour
             Time.timeScale = scale;
             // Physique fluide au ralenti (on ne touche pas au pas physique en accéléré)
             Time.fixedDeltaTime = baseFixedDeltaTime * Mathf.Min(scale, 1f);
+        }
+    }
+
+    // [AJOUT] --- Perks consommables : le bloc disparaît ---
+    // Le collider est coupé tout de suite (le regard ne peut pas le redéclencher),
+    // puis le bloc rétrécit rapidement et se désactive.
+    private void ConsumePerkBlock(Collider block)
+    {
+        if (block == null) return;
+        block.enabled = false;
+        StartCoroutine(VanishBlock(block.gameObject));
+    }
+
+    private IEnumerator VanishBlock(GameObject block)
+    {
+        Transform t = block.transform;
+        Vector3 startScale = t.localScale;
+        float duration = Mathf.Max(consumeVanishDuration, 0.01f);
+        float time = 0f;
+
+        while (time < duration && block != null)
+        {
+            time += PlayerDeltaTime();
+            float k = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(time / duration));
+            t.localScale = Vector3.Lerp(startScale, Vector3.zero, k);
+            yield return null;
+        }
+
+        if (block != null)
+        {
+            block.SetActive(false);
+            t.localScale = startScale; // taille d'origine conservée si on le réactive plus tard
         }
     }
 

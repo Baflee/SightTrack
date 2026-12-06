@@ -21,6 +21,8 @@ TagManager:
   - SlowTimePerk
   - FastTimePerk
   - ImmunityPerk
+  - SlowTimePerkConsume
+  - FastTimePerkConsume
   layers:
   - Default
   - TransparentFX
