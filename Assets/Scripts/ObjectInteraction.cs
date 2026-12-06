@@ -47,6 +47,14 @@ public class ObjectInteraction : MonoBehaviour
     // [AJOUT] Tags SlowTimePerkConsume / FastTimePerkConsume : même effet, mais le bloc disparaît quand on le regarde
     [SerializeField] private float consumeVanishDuration = 0.2f; // le bloc rétrécit puis disparaît (secondes)
 
+    // [MODIFIÉ] Pouvoir télékinétique : les blocs PerkAttract / PerkRepel (et leurs versions Consume)
+    // donnent au joueur, pendant 20 s, le pouvoir d'attirer / repousser les objets tagués "Movable" qu'il regarde
+    [Header("Pouvoir télékinétique (PerkAttract / PerkRepel -> objets Movable)")]
+    [SerializeField] private float attractSpeed = 4f;          // vitesse de l'objet attiré (m/s)
+    [SerializeField] private float repelSpeed = 6f;            // vitesse de l'objet repoussé (m/s)
+    [SerializeField] private float attractStopDistance = 2.5f; // l'objet s'arrête à cette distance du joueur
+    [SerializeField] private float forceResponsiveness = 10f;  // objets physiques : réactivité de la poussée
+
     // [MODIFIÉ] ImmunityPerk = tag STOP : annule instantanément les perks en cours.
     // Plus de durée ni de liste de tags bloqués : rien n'est bloqué pour la suite.
 
@@ -131,6 +139,15 @@ public class ObjectInteraction : MonoBehaviour
 
     // [AJOUT] Rotation de la caméra figée pendant le rewind
     private Quaternion lockedCamLocalRotation;
+
+    // [AJOUT] Regard télékinétique : objet Movable déplacé cette frame (null = aucun)
+    private Collider gazeMoveTarget;
+    private float gazeMoveSign;                // -1 = attiré vers le joueur, +1 = repoussé
+
+    // [AJOUT] Pouvoir télékinétique en cours (un seul à la fois : le dernier obtenu)
+    private float gazePowerEndRealtime = -1f;
+    private float gazePowerSign = 0f;          // -1 = attirer, +1 = repousser
+    private string gazePowerName = "";
 
     private void Start()
     {
@@ -251,8 +268,10 @@ public class ObjectInteraction : MonoBehaviour
 
         lookingAtFastTime = false; // [AJOUT] remis à vrai par CheckObject si on regarde FastTime
         lookingAtSlowTime = false; // [MODIFIÉ] idem pour SlowTime
+        gazeMoveTarget = null;     // [AJOUT] remis par CheckObject si on regarde PerkAttract / PerkRepel
         CheckObject(); // met à jour targetSpeed + déclenche interactions
         UpdateTimeScale(); // [AJOUT] applique SlowTime / FastTime
+        MoveGazeTargetWithoutPhysics(); // [AJOUT] objets sans Rigidbody
 
         // Lissage accélération/décélération horizontale
         // [MODIFIÉ] PlayerDeltaTime() = Time.deltaTime en temps normal (comportement identique)
@@ -352,6 +371,36 @@ public class ObjectInteraction : MonoBehaviour
                 {
                     ConsumePerkBlock(hit.collider);
                     StartTimePerk(fastPerkSpeed, "FastTimePerkConsume");
+                }
+                // [MODIFIÉ] PerkAttract : donne le pouvoir d'attirer (bloqué à 20 s tant qu'on regarde le bloc)
+                else if (hit.collider.CompareTag("PerkAttract"))
+                {
+                    StartGazePower(-1f, "PerkAttract");
+                }
+                // [MODIFIÉ] PerkRepel : donne le pouvoir de repousser (bloqué à 20 s tant qu'on regarde le bloc)
+                else if (hit.collider.CompareTag("PerkRepel"))
+                {
+                    StartGazePower(1f, "PerkRepel");
+                }
+                // [AJOUT] Versions consommables : le bloc disparaît, pouvoir 20 s
+                else if (hit.collider.CompareTag("PerkAttractConsume"))
+                {
+                    ConsumePerkBlock(hit.collider);
+                    StartGazePower(-1f, "PerkAttractConsume");
+                }
+                else if (hit.collider.CompareTag("PerkRepelConsume"))
+                {
+                    ConsumePerkBlock(hit.collider);
+                    StartGazePower(1f, "PerkRepelConsume");
+                }
+                // [AJOUT] Movable : déplacé par le regard seulement si un pouvoir est actif
+                else if (hit.collider.CompareTag("Movable"))
+                {
+                    if (IsGazePowerActive())
+                    {
+                        gazeMoveTarget = hit.collider;
+                        gazeMoveSign = gazePowerSign;
+                    }
                 }
                 else if (hit.collider.CompareTag("Backward"))
                 {
@@ -492,7 +541,12 @@ public class ObjectInteraction : MonoBehaviour
     // Quand tu ajouteras de nouveaux perks (Speed, LowGravity...), c'est ici qu'on les annulera aussi.
     private void ResetAllPerks()
     {
-        bool somethingWasActive = Time.unscaledTime < perkEndRealtime;
+        bool somethingWasActive = Time.unscaledTime < perkEndRealtime || IsGazePowerActive(); // [MODIFIÉ]
+
+        // [AJOUT] pouvoir télékinétique : fin immédiate
+        gazePowerEndRealtime = -1f;
+        gazePowerSign = 0f;
+        gazePowerName = "";
 
         // SlowTimePerk / FastTimePerk : fin immédiate, le temps revient à la normale
         perkEndRealtime = -1f;
@@ -582,6 +636,18 @@ public class ObjectInteraction : MonoBehaviour
                       + Mathf.CeilToInt(perkEndRealtime - Time.unscaledTime) + " s restantes" + state);
         }
 
+        // [MODIFIÉ] Pouvoir télékinétique : nom, timer, et objet en train de bouger
+        if (IsGazePowerActive())
+        {
+            bool holdingPower = !isRewinding && !lookTooClose && lookTagName == gazePowerName;
+            string action = gazePowerSign < 0f ? "attirer" : "repousser";
+            lines.Add("<color=#ffb060>" + gazePowerName + " :</color> pouvoir " + action + ", "
+                      + Mathf.CeilToInt(gazePowerEndRealtime - Time.unscaledTime) + " s restantes"
+                      + (holdingPower ? " (bloqué tant que tu regardes)" : ""));
+        }
+        if (gazeMoveTarget != null)
+            lines.Add("<color=#ffb060>Movable :</color> " + (gazeMoveSign < 0f ? "attire " : "repousse ") + gazeMoveTarget.name);
+
         if (Time.unscaledTime < perkResetFlashUntil)
             lines.Add("<color=#ff80ff>ImmunityPerk :</color> perks annulés");
 
@@ -666,6 +732,84 @@ public class ObjectInteraction : MonoBehaviour
             block.SetActive(false);
             t.localScale = startScale; // taille d'origine conservée si on le réactive plus tard
         }
+    }
+
+    // [AJOUT] --- Pouvoir télékinétique ---
+    private void StartGazePower(float sign, string powerName)
+    {
+        gazePowerSign = sign;
+        gazePowerName = powerName;
+        gazePowerEndRealtime = Time.unscaledTime + perkDuration; // 20 s, comme les autres perks
+    }
+
+    private bool IsGazePowerActive()
+    {
+        return Time.unscaledTime < gazePowerEndRealtime;
+    }
+
+    // [AJOUT] --- Regard télékinétique : déplacement de l'objet Movable regardé ---
+    // Direction horizontale du mouvement de l'objet (vers le joueur ou à l'opposé)
+    // Renvoie false si l'objet ne doit pas bouger (déjà assez près pour PerkAttract)
+    private bool GetGazeMoveDirection(Vector3 objectPosition, out Vector3 direction)
+    {
+        direction = Vector3.zero;
+        if (player == null) return false;
+
+        Vector3 toPlayer = player.position - objectPosition;
+        toPlayer.y = 0f;
+        float planarDistance = toPlayer.magnitude;
+        if (planarDistance < 1e-3f) return false;
+
+        if (gazeMoveSign < 0f && planarDistance <= attractStopDistance) return false; // assez près : on s'arrête
+
+        direction = (toPlayer / planarDistance) * (gazeMoveSign < 0f ? 1f : -1f);
+        return true;
+    }
+
+    // Objets SANS Rigidbody : déplacés directement, en s'arrêtant devant les obstacles
+    private void MoveGazeTargetWithoutPhysics()
+    {
+        if (gazeMoveTarget == null || gazeMoveTarget.attachedRigidbody != null) return;
+
+        Transform t = gazeMoveTarget.transform;
+        if (!GetGazeMoveDirection(t.position, out Vector3 dir)) return;
+
+        float speed = gazeMoveSign < 0f ? attractSpeed : repelSpeed;
+        float step = speed * Time.deltaTime; // temps du monde : SlowTime / FastTime l'affectent
+
+        // Vérifie qu'aucun obstacle ne bloque le chemin (mur, autre objet, joueur)
+        Bounds b = gazeMoveTarget.bounds;
+        RaycastHit[] hits = Physics.BoxCastAll(b.center, b.extents * 0.9f, dir, Quaternion.identity, step + 0.02f,
+                                              Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+        foreach (RaycastHit h in hits)
+        {
+            if (h.collider == gazeMoveTarget || h.collider.transform.IsChildOf(t)) continue;
+            return; // bloqué
+        }
+
+        t.position += dir * step;
+    }
+
+    // Objets AVEC Rigidbody : poussés par la physique (collisions réalistes)
+    private void FixedUpdate()
+    {
+        if (gazeMoveTarget == null) return;
+        Rigidbody rb = gazeMoveTarget.attachedRigidbody;
+        if (rb == null) return;
+
+        float speed = gazeMoveSign < 0f ? attractSpeed : repelSpeed;
+        bool move = GetGazeMoveDirection(rb.position, out Vector3 dir);
+
+        if (rb.isKinematic)
+        {
+            if (move) rb.MovePosition(rb.position + dir * speed * Time.fixedDeltaTime);
+            return;
+        }
+
+        Vector3 current = rb.linearVelocity;
+        current.y = 0f;
+        Vector3 desired = move ? dir * speed : Vector3.zero; // assez près : on freine
+        rb.AddForce((desired - current) * forceResponsiveness, ForceMode.Acceleration);
     }
 
     // [AJOUT] Lance un perk de temps : remplace le perk en cours s'il y en a un

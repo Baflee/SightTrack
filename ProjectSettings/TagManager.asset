@@ -23,6 +23,11 @@ TagManager:
   - ImmunityPerk
   - SlowTimePerkConsume
   - FastTimePerkConsume
+  - PerkAttract
+  - PerkRepel
+  - PerkAttractConsume
+  - PerkRepelConsume
+  - Movable
   layers:
   - Default
   - TransparentFX
