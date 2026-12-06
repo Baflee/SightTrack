@@ -56,7 +56,8 @@ public class ObjectInteraction : MonoBehaviour
     [SerializeField] private float forceResponsiveness = 10f;  // objets physiques : réactivité de la poussée
     // [AJOUT] Les objets "Movable" reçoivent automatiquement un Rigidbody au lancement :
     // gravité + vraies collisions (ils glissent, tombent, se décollent des murs)
-    [SerializeField] private bool autoPhysicsOnMovable = true;
+    // [MODIFIÉ] champ renommé : réactivé même s'il avait été décoché
+    [SerializeField] private bool movablePhysics = true;
     [SerializeField] private float movableMass = 5f;
     [SerializeField] private bool freezeMovableRotation = false; // coche pour qu'ils ne basculent pas
 
@@ -404,6 +405,7 @@ public class ObjectInteraction : MonoBehaviour
                 {
                     if (IsGazePowerActive())
                     {
+                        EnsureMovablePhysics(hit.collider); // [AJOUT] toujours physique quand on le déplace
                         gazeMoveTarget = hit.collider;
                         gazeMoveSign = gazePowerSign;
                     }
@@ -740,10 +742,10 @@ public class ObjectInteraction : MonoBehaviour
         }
     }
 
-    // [AJOUT] Donne un Rigidbody à chaque objet "Movable" qui n'en a pas
+    // [MODIFIÉ] Rend physiques tous les objets "Movable" au lancement (gravité + collisions)
     private void SetupMovables()
     {
-        if (!autoPhysicsOnMovable) return;
+        if (!movablePhysics) return;
 
         GameObject[] movables;
         try
@@ -752,28 +754,50 @@ public class ObjectInteraction : MonoBehaviour
         }
         catch (UnityException)
         {
-            return; // le tag "Movable" n'existe pas encore dans le Tag Manager
+            Debug.LogWarning("Movable : le tag \"Movable\" n'existe pas dans le Tag Manager.");
+            return;
         }
 
-        int added = 0;
+        int ready = 0;
         foreach (GameObject go in movables)
         {
             Collider col = go.GetComponent<Collider>();
-            if (col == null || col.attachedRigidbody != null) continue; // pas de collider, ou déjà physique
+            if (col == null) col = go.GetComponentInChildren<Collider>();
+            if (col == null)
+            {
+                Debug.LogWarning("Movable : " + go.name + " n'a pas de Collider, il ne peut pas être déplacé.");
+                continue;
+            }
+            if (EnsureMovablePhysics(col) != null) ready++;
+        }
 
+        Debug.Log("Movable : " + ready + " objet(s) physique(s) sur " + movables.Length + " (gravité + collisions).");
+    }
+
+    // [AJOUT] Garantit qu'un objet Movable a un Rigidbody DYNAMIQUE (ni absent, ni kinematic, gravité active).
+    // Appelé au lancement et à chaque fois qu'on regarde un Movable : impossible de l'oublier.
+    private Rigidbody EnsureMovablePhysics(Collider col)
+    {
+        if (!movablePhysics || col == null) return col != null ? col.attachedRigidbody : null;
+
+        Rigidbody rb = col.attachedRigidbody;
+        if (rb == null)
+        {
             // Un MeshCollider doit être "convex" pour tomber et rouler avec la physique
             MeshCollider meshCol = col as MeshCollider;
             if (meshCol != null) meshCol.convex = true;
 
-            Rigidbody rb = go.AddComponent<Rigidbody>();
+            rb = col.gameObject.AddComponent<Rigidbody>();
             rb.mass = movableMass;
             rb.interpolation = RigidbodyInterpolation.Interpolate;
             rb.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
             if (freezeMovableRotation) rb.constraints = RigidbodyConstraints.FreezeRotation;
-            added++;
         }
 
-        if (added > 0) Debug.Log("Movable : physique ajoutée à " + added + " objet(s) (gravité + collisions).");
+        // Un Rigidbody "Is Kinematic" ou sans gravité ne tombe pas et ne pousse pas les autres
+        if (rb.isKinematic) rb.isKinematic = false;
+        if (!rb.useGravity) rb.useGravity = true;
+        return rb;
     }
 
     // [AJOUT] --- Pouvoir télékinétique ---
