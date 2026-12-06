@@ -37,6 +37,12 @@ public class HeadBob : MonoBehaviour
     [SerializeField] private float breathCycleSeconds = 4f;
     [SerializeField] private float breathAmplitude = 0.006f;  // mètres
 
+    // [AJOUT] Essoufflement : respiration rapide et ample quand l'endurance est basse
+    [Header("Essoufflement")]
+    [SerializeField] private float tiredBreathCycleSeconds = 1.1f; // respiration haletante
+    [SerializeField] private float tiredBreathAmplitude = 0.022f;  // mètres
+    [SerializeField] private float tiredBreathWhileMoving = 0.6f;  // on halète aussi en marchant (0 à 1)
+
     [Header("Transitions")]
     [SerializeField] private float blendSpeed = 4f;           // passage arrêt <-> marche
     [SerializeField] private float runBlendSpeed = 3f;        // passage marche <-> course
@@ -53,6 +59,7 @@ public class HeadBob : MonoBehaviour
     private float runWeight = 0f;     // 0 = marche, 1 = course
     private Vector3 smoothedOffset = Vector3.zero;
     private float smoothedTilt = 0f;
+    private float fatigue = 0f;       // [AJOUT] 0 = reposé, 1 = à bout de souffle (lissé)
 
     private void Start()
     {
@@ -117,12 +124,19 @@ public class HeadBob : MonoBehaviour
         float y = -step * bounce;
         float z = -side * tilt;
 
-        // --- Respiration à l'arrêt ---
-        breathPhase += dt * (2f * Mathf.PI / Mathf.Max(breathCycleSeconds, 0.5f));
-        float breathY = Mathf.Sin(breathPhase) * breathAmplitude;
+        // --- Respiration (calme -> haletante selon la fatigue) ---
+        // [AJOUT] la fatigue monte vite et redescend lentement : on reprend son souffle progressivement
+        float targetFatigue = playerMovement != null ? playerMovement.Fatigue01 : 0f;
+        fatigue = Mathf.MoveTowards(fatigue, targetFatigue, (targetFatigue > fatigue ? 2f : 0.35f) * dt);
+
+        float cycle = Mathf.Lerp(breathCycleSeconds, tiredBreathCycleSeconds, fatigue);
+        float breathAmp = Mathf.Lerp(breathAmplitude, tiredBreathAmplitude, fatigue);
+        breathPhase += dt * (2f * Mathf.PI / Mathf.Max(cycle, 0.3f));
+        float breathY = Mathf.Sin(breathPhase) * breathAmp;
 
         float w = moveWeight;
-        Vector3 targetOffset = new Vector3(x * w, y * w + breathY * (1f - w), 0f);
+        float breathWeight = Mathf.Max(1f - w, fatigue * tiredBreathWhileMoving); // [MODIFIÉ]
+        Vector3 targetOffset = new Vector3(x * w, y * w + breathY * breathWeight, 0f);
         float targetTilt = z * w;
 
         if (!controllerActive)

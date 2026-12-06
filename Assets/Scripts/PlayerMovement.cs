@@ -18,8 +18,23 @@ public class PlayerMovement : MonoBehaviour
     // [AJOUT] Endurance : le sprint s'épuise et se recharge
     [Header("Endurance")]
     [SerializeField] private float maxStamina = 100f;
-    [SerializeField] private float staminaDrain = 20f;          // perte par seconde en sprint (100 / 20 = 5 s de sprint)
-    [SerializeField] private float staminaRegen = 15f;          // regain par seconde au repos
+    // [MODIFIÉ] endurance plus dure à vider : 12/s au lieu de 20/s (≈ 8 s de sprint au lieu de 5)
+    // (champ renommé pour que Unity prenne la nouvelle valeur)
+    [SerializeField] private float sprintStaminaDrain = 12f;
+    // [MODIFIÉ] recharge selon ce que fait le joueur : beaucoup plus rapide à l'arrêt qu'en marchant
+    [SerializeField] private float staminaRegenStanding = 25f;  // regain par seconde immobile (≈ 4 s pour tout récupérer)
+    [SerializeField] private float staminaRegenWalking = 7f;    // regain par seconde en marchant (≈ 14 s)
+    [SerializeField] private float standingSpeedThreshold = 0.3f; // en dessous (m/s), on considère le joueur immobile
+
+    // [AJOUT] Reprise du souffle progressive (essoufflement de HeadBob, FPSHands, DynamicFOV)
+    [Header("Reprise du souffle")]
+    [SerializeField] private float breathRecoveryStanding = 6f;  // secondes pour retrouver un souffle calme, immobile
+    [SerializeField] private float breathRecoveryWalking = 12f;  // secondes en continuant à marcher
+
+    // [AJOUT] Épuisement : le joueur ralentit vraiment quand il est essoufflé
+    [Header("Épuisement")]
+    [Range(0.2f, 1f)]
+    [SerializeField] private float exhaustedSpeedMultiplier = 0.55f; // vitesse à bout de souffle (0.55 = 55 %)
     [SerializeField] private float regenDelay = 1f;             // pause avant que la recharge commence (secondes)
     [SerializeField] private float exhaustedThreshold = 30f;    // à bout de souffle : sprint bloqué jusqu'à ce niveau
     [SerializeField] private float jumpStaminaCost = 15f;       // [AJOUT] coût d'un saut (Espace) ; pas de saut si pas assez
@@ -60,6 +75,11 @@ public class PlayerMovement : MonoBehaviour
     private bool isExhausted = false;          // vrai après avoir vidé la barre
     private float barAlpha = 0f;               // la barre apparaît/disparaît en fondu
 
+    // [AJOUT] Immobile ou en mouvement (ZQSD ou tags du regard), et souffle lissé
+    private Vector3 lastPosition;
+    private bool isStandingStill = true;
+    private float breathFatigue = 0f;          // 0 = souffle calme, 1 = haletant
+
     // [AJOUT] accroupissement demandé par un tag (Crouch / StableCrouch d'ObjectInteraction)
     private bool tagCrouchRequested;
 
@@ -78,6 +98,21 @@ public class PlayerMovement : MonoBehaviour
     public float Stamina01 { get { return maxStamina > 0f ? stamina / maxStamina : 0f; } } // [AJOUT] 0 à 1
     public bool IsExhausted { get { return isExhausted; } } // [AJOUT]
 
+    // [AJOUT] Fatigue de 0 à 1 : monte quand l'endurance passe sous 35 %, 1 = à bout de souffle
+    // (utilisée par HeadBob, FPSHands et DynamicFOV pour l'essoufflement)
+    // [MODIFIÉ] renvoie le souffle LISSÉ : monte vite, redescend progressivement (plus vite immobile)
+    public float Fatigue01 { get { return breathFatigue; } }
+
+    // [AJOUT] vrai si le joueur ne bouge pas (ni au clavier, ni par les tags)
+    public bool IsStandingStill { get { return isStandingStill; } }
+
+    // Fatigue "brute" d'après l'endurance : monte sous 35 %, 1 = à bout de souffle
+    private float RawFatigue()
+    {
+        if (isExhausted) return 1f;
+        return Mathf.Clamp01((0.35f - Stamina01) / 0.35f);
+    }
+
     void Start()
     {
         characterController = GetComponent<CharacterController>();
@@ -90,6 +125,7 @@ public class PlayerMovement : MonoBehaviour
         originalHeight = characterController.height;
         originalCenter = characterController.center;
         currentMoveSpeed = moveSpeed; // [AJOUT]
+        lastPosition = transform.position; // [AJOUT]
         stamina = maxStamina;         // [AJOUT] endurance pleine au départ
 
         // [MODIFIÉ] on vérifie la caméra AVANT de lire sa position (évite un crash si elle manque)
@@ -112,6 +148,12 @@ public class PlayerMovement : MonoBehaviour
         // [MODIFIÉ] temps du joueur : pas affecté par SlowTime / FastTime / perks
         float dt = ObjectInteraction.PlayerDeltaTime();
 
+        // [AJOUT] immobile ou non, d'après le déplacement réel depuis la frame précédente
+        Vector3 moved = transform.position - lastPosition;
+        lastPosition = transform.position;
+        moved.y = 0f;
+        isStandingStill = dt <= 0f || (moved.magnitude / dt) < standingSpeedThreshold;
+
         CheckGrounded();
         // [MODIFIÉ] on ne colle au sol que si on descend : sinon le saut était annulé dès la frame suivante
         if (isGrounded && velocity.y < 0f)
@@ -131,6 +173,8 @@ public class PlayerMovement : MonoBehaviour
         UpdateSprint(input);
         UpdateStamina(dt); // [AJOUT]
         float targetSpeed = isCrouching ? crouchSpeed : (isSprinting ? sprintSpeed : moveSpeed);
+        // [AJOUT] essoufflé = plus lent ; la vitesse revient progressivement avec le souffle
+        targetSpeed *= Mathf.Lerp(1f, exhaustedSpeedMultiplier, breathFatigue);
         currentMoveSpeed = Mathf.MoveTowards(currentMoveSpeed, targetSpeed, speedChangeRate * dt);
         Vector3 move = input * currentMoveSpeed;
         characterController.Move((move + Vector3.up * velocity.y) * dt);
@@ -173,7 +217,7 @@ public class PlayerMovement : MonoBehaviour
     {
         if (isSprinting)
         {
-            stamina = Mathf.Max(stamina - staminaDrain * dt, 0f);
+            stamina = Mathf.Max(stamina - sprintStaminaDrain * dt, 0f);
             regenTimer = 0f;
             if (stamina <= 0f)
             {
@@ -186,7 +230,9 @@ public class PlayerMovement : MonoBehaviour
             regenTimer += dt;
             if (regenTimer >= regenDelay)
             {
-                stamina = Mathf.Min(stamina + staminaRegen * dt, maxStamina);
+                // [MODIFIÉ] s'arrêter pour reprendre son souffle est bien plus efficace
+                float regen = isStandingStill ? staminaRegenStanding : staminaRegenWalking;
+                stamina = Mathf.Min(stamina + regen * dt, maxStamina);
             }
         }
 
@@ -195,32 +241,75 @@ public class PlayerMovement : MonoBehaviour
         {
             isExhausted = false;
         }
+
+        // [AJOUT] souffle : s'essouffle vite, se calme progressivement (plus vite immobile)
+        float raw = RawFatigue();
+        if (raw > breathFatigue)
+        {
+            breathFatigue = Mathf.MoveTowards(breathFatigue, raw, 2f * dt);
+        }
+        else
+        {
+            float recovery = isStandingStill ? breathRecoveryStanding : breathRecoveryWalking;
+            breathFatigue = Mathf.MoveTowards(breathFatigue, raw, dt / Mathf.Max(recovery, 0.1f));
+        }
     }
 
-    // [AJOUT] Barre d'endurance en bas à gauche (visible seulement quand elle n'est pas pleine)
+    // [MODIFIÉ] Barre d'endurance en bas à gauche : plus grande, orange, avec contour et titre
+    private GUIStyle staminaLabelStyle;
+
     void OnGUI()
     {
         if (!showStaminaBar || maxStamina <= 0f) return;
 
         float targetAlpha = (stamina < maxStamina - 0.01f || isSprinting) ? 1f : 0f;
-        barAlpha = Mathf.MoveTowards(barAlpha, targetAlpha, Time.unscaledDeltaTime * 3f);
+        barAlpha = Mathf.MoveTowards(barAlpha, targetAlpha, Time.unscaledDeltaTime * 2f);
         if (barAlpha <= 0f) return;
 
-        float width = 240f;
-        float height = 10f;
-        float x = 24f;                    // [MODIFIÉ] en bas à gauche
-        float y = Screen.height - 34f;
+        if (staminaLabelStyle == null)
+        {
+            staminaLabelStyle = new GUIStyle(GUI.skin.label);
+            staminaLabelStyle.fontSize = 13;
+            staminaLabelStyle.fontStyle = FontStyle.Bold;
+        }
+
+        float width = 300f;
+        float height = 16f;
+        float x = 24f;
+        float y = Screen.height - 40f;
         float fill = Mathf.Clamp01(stamina / maxStamina);
+
+        // À bout de souffle : la barre pulse en rouge
+        float pulse = isExhausted ? 0.55f + 0.45f * Mathf.Abs(Mathf.Sin(Time.unscaledTime * 6f)) : 1f;
+        Color orange = new Color(1f, 0.55f, 0.1f);
+        Color red = new Color(1f, 0.2f, 0.15f);
+        Color fillColor = isExhausted ? red : orange;
 
         Color previous = GUI.color;
 
-        // Fond
-        GUI.color = new Color(0f, 0f, 0f, 0.5f * barAlpha);
+        // Titre
+        GUI.color = new Color(fillColor.r, fillColor.g, fillColor.b, barAlpha);
+        GUI.Label(new Rect(x, y - 20f, 360f, 20f), isExhausted ? "ENDURANCE - À BOUT DE SOUFFLE" : "ENDURANCE", staminaLabelStyle);
+
+        // Contour clair
+        GUI.color = new Color(1f, 1f, 1f, 0.35f * barAlpha);
         GUI.DrawTexture(new Rect(x - 2f, y - 2f, width + 4f, height + 4f), Texture2D.whiteTexture);
 
-        // Remplissage : blanc normal, rouge à bout de souffle
-        GUI.color = isExhausted ? new Color(1f, 0.35f, 0.35f, barAlpha) : new Color(1f, 1f, 1f, 0.85f * barAlpha);
+        // Fond sombre
+        GUI.color = new Color(0f, 0f, 0f, 0.75f * barAlpha);
+        GUI.DrawTexture(new Rect(x, y, width, height), Texture2D.whiteTexture);
+
+        // Remplissage orange (rouge qui pulse à bout de souffle)
+        GUI.color = new Color(fillColor.r, fillColor.g, fillColor.b, barAlpha * pulse);
         GUI.DrawTexture(new Rect(x, y, width * fill, height), Texture2D.whiteTexture);
+
+        // Repère du seuil de reprise du sprint
+        if (isExhausted)
+        {
+            float tx = x + width * Mathf.Clamp01(exhaustedThreshold / maxStamina);
+            GUI.color = new Color(1f, 1f, 1f, 0.8f * barAlpha);
+            GUI.DrawTexture(new Rect(tx - 1f, y - 3f, 2f, height + 6f), Texture2D.whiteTexture);
+        }
 
         GUI.color = previous;
     }

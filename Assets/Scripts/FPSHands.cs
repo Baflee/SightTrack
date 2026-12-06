@@ -49,6 +49,8 @@ public class FPSHands : MonoBehaviour
     [Header("Respiration")]
     [SerializeField] private float breathAmount = 0.004f;
     [SerializeField] private float breathCycleSeconds = 4f;
+    [SerializeField] private float tiredBreathAmount = 0.012f;      // [AJOUT] mains qui bougent en haletant
+    [SerializeField] private float tiredBreathCycleSeconds = 1.1f;  // [AJOUT]
 
     private PlayerMovement playerMovement;
     private CharacterController characterController;
@@ -58,6 +60,7 @@ public class FPSHands : MonoBehaviour
     private Vector3 swayRot;
     private float bobPhase;
     private float breathPhase;
+    private float fatigue;      // [AJOUT] 0 = reposé, 1 = à bout de souffle
     private float moveWeight;
     private float sprintWeight;
     private float verticalLag;
@@ -165,8 +168,13 @@ public class FPSHands : MonoBehaviour
         landingOffset += landingVelocity * dt;
 
         // --- Respiration ---
-        breathPhase += dt * (2f * Mathf.PI / Mathf.Max(breathCycleSeconds, 0.5f));
-        float breath = Mathf.Sin(breathPhase) * breathAmount * (1f - moveWeight);
+        // [MODIFIÉ] essoufflement : respiration plus rapide et plus ample selon la fatigue
+        float targetFatigue = playerMovement != null ? playerMovement.Fatigue01 : 0f;
+        fatigue = Mathf.MoveTowards(fatigue, targetFatigue, (targetFatigue > fatigue ? 2f : 0.35f) * dt);
+        float cycle = Mathf.Lerp(breathCycleSeconds, tiredBreathCycleSeconds, fatigue);
+        breathPhase += dt * (2f * Mathf.PI / Mathf.Max(cycle, 0.3f));
+        float breathWeight = Mathf.Max(1f - moveWeight, fatigue * 0.6f);
+        float breath = Mathf.Sin(breathPhase) * Mathf.Lerp(breathAmount, tiredBreathAmount, fatigue) * breathWeight;
 
         // --- Application ---
         // [MODIFIÉ] mains baissées : la pose de sprint s'efface, les mains descendent le long du corps
