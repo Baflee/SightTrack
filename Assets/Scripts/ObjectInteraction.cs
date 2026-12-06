@@ -54,6 +54,11 @@ public class ObjectInteraction : MonoBehaviour
     [SerializeField] private float repelSpeed = 6f;            // vitesse de l'objet repoussé (m/s)
     [SerializeField] private float attractStopDistance = 2.5f; // l'objet s'arrête à cette distance du joueur
     [SerializeField] private float forceResponsiveness = 10f;  // objets physiques : réactivité de la poussée
+    // [AJOUT] Les objets "Movable" reçoivent automatiquement un Rigidbody au lancement :
+    // gravité + vraies collisions (ils glissent, tombent, se décollent des murs)
+    [SerializeField] private bool autoPhysicsOnMovable = true;
+    [SerializeField] private float movableMass = 5f;
+    [SerializeField] private bool freezeMovableRotation = false; // coche pour qu'ils ne basculent pas
 
     // [MODIFIÉ] ImmunityPerk = tag STOP : annule instantanément les perks en cours.
     // Plus de durée ni de liste de tags bloqués : rien n'est bloqué pour la suite.
@@ -198,6 +203,7 @@ public class ObjectInteraction : MonoBehaviour
         }
 
         SetupRewindPause(); // [AJOUT]
+        SetupMovables();    // [AJOUT] gravité et collisions pour les objets Movable
         baseFixedDeltaTime = Time.fixedDeltaTime; // [AJOUT] pour restaurer la physique après SlowTime
 
         // [AJOUT] Animators du joueur, pour qu'ils ne soient pas affectés par SlowTime / FastTime
@@ -734,6 +740,42 @@ public class ObjectInteraction : MonoBehaviour
         }
     }
 
+    // [AJOUT] Donne un Rigidbody à chaque objet "Movable" qui n'en a pas
+    private void SetupMovables()
+    {
+        if (!autoPhysicsOnMovable) return;
+
+        GameObject[] movables;
+        try
+        {
+            movables = GameObject.FindGameObjectsWithTag("Movable");
+        }
+        catch (UnityException)
+        {
+            return; // le tag "Movable" n'existe pas encore dans le Tag Manager
+        }
+
+        int added = 0;
+        foreach (GameObject go in movables)
+        {
+            Collider col = go.GetComponent<Collider>();
+            if (col == null || col.attachedRigidbody != null) continue; // pas de collider, ou déjà physique
+
+            // Un MeshCollider doit être "convex" pour tomber et rouler avec la physique
+            MeshCollider meshCol = col as MeshCollider;
+            if (meshCol != null) meshCol.convex = true;
+
+            Rigidbody rb = go.AddComponent<Rigidbody>();
+            rb.mass = movableMass;
+            rb.interpolation = RigidbodyInterpolation.Interpolate;
+            rb.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
+            if (freezeMovableRotation) rb.constraints = RigidbodyConstraints.FreezeRotation;
+            added++;
+        }
+
+        if (added > 0) Debug.Log("Movable : physique ajoutée à " + added + " objet(s) (gravité + collisions).");
+    }
+
     // [AJOUT] --- Pouvoir télékinétique ---
     private void StartGazePower(float sign, string powerName)
     {
@@ -784,7 +826,10 @@ public class ObjectInteraction : MonoBehaviour
         foreach (RaycastHit h in hits)
         {
             if (h.collider == gazeMoveTarget || h.collider.transform.IsChildOf(t)) continue;
-            return; // bloqué
+            // [MODIFIÉ] un objet déjà en contact (sol, mur) n'est plus considéré comme bloquant :
+            // c'est ce qui empêchait de bouger un objet après qu'il ait touché une surface
+            if (h.distance <= 0f) continue;
+            return; // vraiment bloqué devant
         }
 
         t.position += dir * step;

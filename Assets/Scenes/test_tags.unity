@@ -424,8 +424,16 @@ PrefabInstance:
       value: 0
       objectReference: {fileID: 0}
     - target: {fileID: 5706076431053277386, guid: d7416b2e011edd54a8afa951fec90c11, type: 3}
+      propertyPath: gravity
+      value: -19.6
+      objectReference: {fileID: 0}
+    - target: {fileID: 5706076431053277386, guid: d7416b2e011edd54a8afa951fec90c11, type: 3}
       propertyPath: jumpForce
       value: 1.2
+      objectReference: {fileID: 0}
+    - target: {fileID: 5706076431053277386, guid: d7416b2e011edd54a8afa951fec90c11, type: 3}
+      propertyPath: gravityMultiplier
+      value: 2
       objectReference: {fileID: 0}
     - target: {fileID: 5793378744722235218, guid: d7416b2e011edd54a8afa951fec90c11, type: 3}
       propertyPath: m_Name
@@ -652,7 +660,7 @@ GameObject:
   - component: {fileID: 336387666}
   m_Layer: 0
   m_Name: Set -- Movable
-  m_TagString: Movable
+  m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
@@ -1138,7 +1146,7 @@ GameObject:
   - component: {fileID: 465061340}
   m_Layer: 0
   m_Name: Caps-hule
-  m_TagString: Untagged
+  m_TagString: Movable
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
@@ -1152,7 +1160,7 @@ Transform:
   m_GameObject: {fileID: 465061338}
   serializedVersion: 2
   m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
-  m_LocalPosition: {x: 9.627956, y: 22.054813, z: -3.5449848}
+  m_LocalPosition: {x: 13.29, y: 22.753527, z: -9.477394}
   m_LocalScale: {x: 3.1302, y: 3.1302, z: 3.1302}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -1464,7 +1472,7 @@ GameObject:
   - component: {fileID: 539253512}
   m_Layer: 0
   m_Name: Caps-hule 1
-  m_TagString: Untagged
+  m_TagString: Movable
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
@@ -1478,7 +1486,7 @@ Transform:
   m_GameObject: {fileID: 539253510}
   serializedVersion: 2
   m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
-  m_LocalPosition: {x: 9.627956, y: 22.054813, z: -0.05}
+  m_LocalPosition: {x: 15.16227, y: 21.25, z: -1.58}
   m_LocalScale: {x: 1.5531425, y: 1.5531425, z: 1.5531425}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -1574,7 +1582,7 @@ GameObject:
   - component: {fileID: 560323553}
   m_Layer: 0
   m_Name: Boulette
-  m_TagString: Untagged
+  m_TagString: Movable
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
@@ -1588,7 +1596,7 @@ Transform:
   m_GameObject: {fileID: 560323551}
   serializedVersion: 2
   m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
-  m_LocalPosition: {x: 9.37, y: 21.264812, z: 2.33}
+  m_LocalPosition: {x: 14.87, y: 21.264812, z: 2.33}
   m_LocalScale: {x: 2.4186, y: 2.4186, z: 2.4186}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -4037,7 +4045,7 @@ GameObject:
   - component: {fileID: 1475947622}
   m_Layer: 0
   m_Name: Caps-hule 2
-  m_TagString: Untagged
+  m_TagString: Movable
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
@@ -4051,7 +4059,7 @@ Transform:
   m_GameObject: {fileID: 1475947620}
   serializedVersion: 2
   m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
-  m_LocalPosition: {x: 9.627956, y: 22.054813, z: -6.77}
+  m_LocalPosition: {x: 13.59, y: 21.265636, z: -16.53}
   m_LocalScale: {x: 1.5531425, y: 1.5531425, z: 1.5531425}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -5513,7 +5521,7 @@ GameObject:
   - component: {fileID: 2131265015}
   m_Layer: 0
   m_Name: Boulette 2
-  m_TagString: Untagged
+  m_TagString: Movable
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
@@ -5527,7 +5535,7 @@ Transform:
   m_GameObject: {fileID: 2131265013}
   serializedVersion: 2
   m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
-  m_LocalPosition: {x: 10.16, y: 21.264812, z: -9.67}
+  m_LocalPosition: {x: 19.71, y: 20.79, z: -15.42}
   m_LocalScale: {x: 2.4186, y: 2.4186, z: 2.4186}
   m_ConstrainProportionsScale: 0
   m_Children: []

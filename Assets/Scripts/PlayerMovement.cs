@@ -27,7 +27,17 @@ public class PlayerMovement : MonoBehaviour
 
     [Header("Saut (Espace) et gravité")]
     public float jumpForce = 5f;      // hauteur du saut en mètres
-    public float gravity = -9.81f;    // [MODIFIÉ] c'est désormais la seule gravité appliquée au joueur
+    // [MODIFIÉ] Gravité du joueur = gravité du projet (Edit > Project Settings > Physics > Gravity),
+    // la même que celle des objets physiques : une seule source, aucun conflit.
+    [SerializeField] private bool useProjectGravity = true;
+    [SerializeField] private float gravityMultiplier = 1f;  // 1 = même gravité que les objets ; 1.5 = joueur plus "lourd"
+    public float gravity = -9.81f;    // utilisée seulement si useProjectGravity est décoché
+
+    // [AJOUT] gravité réellement appliquée au joueur
+    public float CurrentGravity
+    {
+        get { return useProjectGravity ? Physics.gravity.y * gravityMultiplier : gravity; }
+    }
 
     [Header("Accroupi (Ctrl)")]
     public float crouchHeight = 1f;
@@ -113,7 +123,7 @@ public class PlayerMovement : MonoBehaviour
         HandleCrouch();
         HandleJump();
 
-        velocity.y += gravity * dt;
+        velocity.y += CurrentGravity * dt; // [MODIFIÉ]
 
         // [MODIFIÉ] un seul Move par frame : déplacement ZQSD + gravité
         // [MODIFIÉ] vitesse lissée : accroupi, marche ou sprint
@@ -254,7 +264,7 @@ public class PlayerMovement : MonoBehaviour
     // Saut d'une hauteur donnée (en mètres) : Espace et tag StableJump
     public void Jump(float height)
     {
-        velocity.y = Mathf.Sqrt(Mathf.Max(height, 0f) * -2f * gravity);
+        velocity.y = Mathf.Sqrt(Mathf.Max(height, 0f) * -2f * Mathf.Min(CurrentGravity, -0.01f)); // [MODIFIÉ]
         isJumping = true;
     }
 
