@@ -1,4 +1,5 @@
 using UnityEngine;
+using UnityEngine.InputSystem;
 using UnityEngine.Rendering;
 
 // FPSHands : affiche les mains du joueur en vue FPS et les anime.
@@ -40,7 +41,8 @@ public class FPSHands : MonoBehaviour
 
     // [AJOUT] Baisser / lever les mains (style Cyberpunk) avec V
     [Header("Mains baissées (touche V)")]
-    [SerializeField] private KeyCode lowerKey = KeyCode.V;
+    // [MODIFIÉ] nouvel Input System. Champ renommé : l'ancienne valeur (KeyCode) ne correspondait plus à V
+    [SerializeField] private Key lowerHandsKey = Key.V;
     [SerializeField] private bool startLowered = false;          // mains baissées au lancement
     [SerializeField] private float lowerDuration = 0.35f;        // durée du mouvement (secondes)
     [SerializeField] private Vector3 loweredOffset = new Vector3(0.04f, -0.38f, -0.12f); // le long du corps, hors champ
@@ -113,7 +115,7 @@ public class FPSHands : MonoBehaviour
         bool controllerActive = characterController == null || characterController.enabled;
 
         // [AJOUT] V : baisse / lève les mains (pas pendant le rembobinage)
-        if (controllerActive && Input.GetKeyDown(lowerKey))
+        if (controllerActive && GameInput.KeyDown(lowerHandsKey))
         {
             handsLowered = !handsLowered;
         }
@@ -124,8 +126,9 @@ public class FPSHands : MonoBehaviour
         float mx = 0f, my = 0f;
         if (Cursor.lockState == CursorLockMode.Locked && controllerActive)
         {
-            mx = Mathf.Clamp(Input.GetAxis("Mouse X"), -3f, 3f);
-            my = Mathf.Clamp(Input.GetAxis("Mouse Y"), -3f, 3f);
+            Vector2 look = GameInput.LookDelta; // [MODIFIÉ] nouvel Input System
+            mx = Mathf.Clamp(look.x, -3f, 3f);
+            my = Mathf.Clamp(look.y, -3f, 3f);
         }
         Vector3 targetSwayPos = new Vector3(-mx, -my, 0f) * swayAmount;
         Vector3 targetSwayRot = new Vector3(my, -mx, -mx) * swayRotation;

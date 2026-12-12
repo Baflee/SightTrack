@@ -284,7 +284,8 @@ public class PlayerMovement : MonoBehaviour
     // [MODIFIÉ] ne fait plus que lire les touches (le Move est fait une seule fois dans Update)
     Vector3 ReadMoveInput()
     {
-        Vector3 move = transform.right * Input.GetAxis("Horizontal") + transform.forward * Input.GetAxis("Vertical");
+        Vector2 input = GameInput.Move; // [MODIFIÉ] nouvel Input System (ZQSD lissé comme avant)
+        Vector3 move = transform.right * input.x + transform.forward * input.y;
         if (move.sqrMagnitude > 1f) move.Normalize(); // [AJOUT] pas plus rapide en diagonale
         return move;
     }
@@ -292,9 +293,9 @@ public class PlayerMovement : MonoBehaviour
     // [AJOUT] Sprint : Shift gauche maintenu, pas accroupi, et en avançant si sprintOnlyForward
     void UpdateSprint(Vector3 input)
     {
-        bool shiftHeld = Input.GetKey(KeyCode.LeftShift);
+        bool shiftHeld = GameInput.SprintHeld;
         bool moving = input.sqrMagnitude > 0.01f;
-        bool forwardOk = !sprintOnlyForward || Input.GetAxis("Vertical") > 0.1f;
+        bool forwardOk = !sprintOnlyForward || GameInput.Move.y > 0.1f;
         // [MODIFIÉ] pas de sprint à bout de souffle ni avec une barre vide
         isSprinting = shiftHeld && moving && forwardOk && !isCrouching && !isExhausted && stamina > 0f;
     }
@@ -405,7 +406,7 @@ public class PlayerMovement : MonoBehaviour
     // [MODIFIÉ] Ctrl ET tags Crouch passent par ici : un seul système d'accroupissement
     void HandleCrouch()
     {
-        bool wantCrouch = Input.GetKey(KeyCode.LeftControl) || tagCrouchRequested;
+        bool wantCrouch = GameInput.CrouchHeld || tagCrouchRequested;
 
         if (wantCrouch && !isCrouching)
         {
@@ -419,7 +420,7 @@ public class PlayerMovement : MonoBehaviour
 
     void HandleJump()
     {
-        if (!Input.GetKeyDown(KeyCode.Space) || isCrouching) return;
+        if (!GameInput.JumpPressed || isCrouching) return;
 
         // [MODIFIÉ] au sol : saut normal ; en l'air : double saut si PerkDoubleJump est actif
         bool airJump = !isGrounded;
@@ -486,7 +487,7 @@ public class PlayerMovement : MonoBehaviour
         float distance = toPoint.magnitude;
 
         // Arrivé, trop long, ou Espace pour lâcher : petit bond pour se hisser
-        if (distance <= grappleStopDistance || grappleTimer > grappleMaxTime || Input.GetKeyDown(KeyCode.Space))
+        if (distance <= grappleStopDistance || grappleTimer > grappleMaxTime || GameInput.JumpPressed)
         {
             EndGrapple(true);
             return;

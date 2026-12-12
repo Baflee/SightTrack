@@ -4,8 +4,7 @@ using UnityEngine;
 // Sensibilité réglable en jeu (pavé numérique + / -) et SAUVEGARDÉE d'une partie à l'autre.
 public class CameraController : MonoBehaviour
 {
-    [SerializeField] private string mouseXInputName = "Mouse X"; // Axe horizontal de la souris
-    [SerializeField] private string mouseYInputName = "Mouse Y"; // Axe vertical de la souris
+    // [MODIFIÉ] nouvel Input System : la souris est lue par GameInput (même échelle qu'avant)
 
     // [MODIFIÉ] Sensibilité en degrés par unité de souris (plus de Time.deltaTime : même vitesse à tous les FPS).
     // Champ renommé pour que Unity prenne cette nouvelle valeur au lieu de l'ancienne (100).
@@ -61,12 +60,12 @@ public class CameraController : MonoBehaviour
     // [AJOUT] Échap libère la souris, un clic la reverrouille
     private void HandleCursorLock()
     {
-        if (Input.GetKeyDown(KeyCode.Escape))
+        if (GameInput.PausePressed)
         {
             Cursor.lockState = CursorLockMode.None;
             Cursor.visible = true;
         }
-        else if (Cursor.lockState != CursorLockMode.Locked && Input.GetMouseButtonDown(0))
+        else if (Cursor.lockState != CursorLockMode.Locked && GameInput.ClickPressed)
         {
             LockCursor();
         }
@@ -76,8 +75,8 @@ public class CameraController : MonoBehaviour
     private void HandleSensitivityKeys()
     {
         float change = 0f;
-        if (Input.GetKeyDown(KeyCode.KeypadPlus)) change = sensitivityStep;
-        if (Input.GetKeyDown(KeyCode.KeypadMinus)) change = -sensitivityStep;
+        if (GameInput.SensitivityUpPressed) change = sensitivityStep;
+        if (GameInput.SensitivityDownPressed) change = -sensitivityStep;
         if (change == 0f) return;
 
         lookSensitivity = Mathf.Clamp(lookSensitivity + change, minSensitivity, maxSensitivity);
@@ -90,7 +89,7 @@ public class CameraController : MonoBehaviour
     {
         // [MODIFIÉ] la souris donne déjà un déplacement par frame : pas de Time.deltaTime
         // (c'est ce qui rendait la souris lente et dépendante des FPS, de SlowTime et de FastTime)
-        Vector2 rawDelta = new Vector2(Input.GetAxis(mouseXInputName), Input.GetAxis(mouseYInputName)) * lookSensitivity;
+        Vector2 rawDelta = GameInput.LookDelta * lookSensitivity;
 
         // [AJOUT] lissage optionnel
         smoothedDelta = Vector2.Lerp(rawDelta, smoothedDelta, smoothing);
