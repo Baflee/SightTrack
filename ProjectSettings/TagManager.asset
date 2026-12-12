@@ -37,6 +37,8 @@ TagManager:
   - PerkGrapple
   - PerkGrappleConsume
   - GrapplePoint
+  - PerkAnchor
+  - PerkAnchorConsume
   layers:
   - Default
   - TransparentFX

@@ -7,7 +7,7 @@ using System.Collections.Generic;
 //   Déplacement : Forward, Backward, Crouch, StableCrouch, StableJump, Teleport
 //   Temps       : SlowTime, FastTime, SlowTimePerk, FastTimePerk (+ versions Consume), PastEcho
 //   Pouvoirs    : PerkAttract, PerkRepel (+ versions Consume) -> objets Movable, ImmunityPerk
-//   Joueur      : PerkLowGravity, PerkDoubleJump, PerkSpeed, PerkGrapple (+ versions Consume)
+//   Joueur      : PerkLowGravity, PerkDoubleJump, PerkSpeed, PerkGrapple, PerkAnchor (+ versions Consume)
 // Nécessite PlayerMovement sur le joueur (gravité, saut, accroupissement).
 public class ObjectInteraction : MonoBehaviour
 {
@@ -49,6 +49,7 @@ public class ObjectInteraction : MonoBehaviour
     public int rewindFrames = 1000;
     [SerializeField] private float rewindDuration = 1.2f;
     [SerializeField] private Behaviour[] extraPauseDuringRewind; // scripts à mettre en pause en plus
+
 
     [Header("Pouvoir télékinétique (PerkAttract / PerkRepel -> Movable)")]
     [SerializeField] private float attractSpeed = 4f;
@@ -124,6 +125,11 @@ public class ObjectInteraction : MonoBehaviour
     private float doubleJumpEnd = -1f;
     private float speedEnd = -1f;
     private float grappleEnd = -1f;
+
+    // Ancre : position où l'on revient à la fin du perk
+    private bool anchorActive;
+    private float anchorEnd = -1f;
+    private Vector3 anchorPosition;
     private Collider grappleLockCollider;   // un grappin par regard
     private Collider gazeMoveTarget;      // objet Movable déplacé cette frame
     private float gazeMoveSign;
@@ -186,6 +192,7 @@ public class ObjectInteraction : MonoBehaviour
         lookingAtFastTime = false;
         gazeMoveTarget = null;
 
+        CheckAnchorReturn();
         TryGrapple();
         if (playerMovement.IsGrappling)
         {
@@ -368,6 +375,8 @@ public class ObjectInteraction : MonoBehaviour
             case "PerkSpeedConsume": ConsumeBlock(col); speedEnd = Time.unscaledTime + perkDuration; break;
             case "PerkGrapple": grappleEnd = Time.unscaledTime + perkDuration; break;
             case "PerkGrappleConsume": ConsumeBlock(col); grappleEnd = Time.unscaledTime + perkDuration; break;
+            case "PerkAnchor": StartAnchor(); break;
+            case "PerkAnchorConsume": ConsumeBlock(col); StartAnchor(); break;
 
             case "ImmunityPerk":
                 ResetAllPerks();
@@ -567,8 +576,11 @@ public class ObjectInteraction : MonoBehaviour
     {
         float now = Time.unscaledTime;
         bool somethingWasActive = now < perkEndRealtime || IsGazePowerActive()
-                                  || now < lowGravityEnd || now < doubleJumpEnd || now < speedEnd || now < grappleEnd;
+                                  || now < lowGravityEnd || now < doubleJumpEnd || now < speedEnd || now < grappleEnd
+                                  || anchorActive;
 
+        anchorActive = false;   // l'ancre est annulée : pas de retour
+        anchorEnd = -1f;
         grappleEnd = -1f;
         lowGravityEnd = -1f;
         doubleJumpEnd = -1f;
@@ -630,6 +642,7 @@ public class ObjectInteraction : MonoBehaviour
     }
 
     // Rejoue l'historique à l'envers en une durée fixe (accélère puis freine)
+    // Rejoue l'historique à l'envers en une durée fixe (accélère puis freine)
     private IEnumerator Rewind()
     {
         isRewinding = true;
@@ -672,6 +685,37 @@ public class ObjectInteraction : MonoBehaviour
         // Reprise APRÈS avoir réactivé le controller (pas de Move sur controller inactif)
         foreach (Behaviour b in pausedDuringRewind) if (b != null) b.enabled = true;
         isRewinding = false;
+    }
+
+    // --- PerkAnchor ---
+    // L'ancre est posée là où tu te trouves en regardant le bloc.
+    // Le re-regarder pendant que l'ancre est active ne la déplace pas : ça garde juste le timer à 20 s.
+    private void StartAnchor()
+    {
+        if (!anchorActive)
+        {
+            anchorActive = true;
+            anchorPosition = player.position;
+        }
+        anchorEnd = Time.unscaledTime + perkDuration;
+    }
+
+    // À la fin des 20 s : téléportation instantanée sur l'ancre, quel que soit le FPS.
+    // Jamais pendant un PastEcho : le retour attend la fin du rembobinage en cours.
+    private void CheckAnchorReturn()
+    {
+        if (!anchorActive || isRewinding || Time.unscaledTime < anchorEnd) return;
+
+        anchorActive = false;
+        playerMovement.ResetVerticalVelocity();   // lâche le grappin, annule l'élan et la chute
+
+        characterController.enabled = false;
+        player.position = anchorPosition;
+        characterController.enabled = true;
+
+        currentSpeed = 0f;
+        targetSpeed = 0f;
+        teleportLockCollider = null;
     }
 
     #endregion
@@ -847,6 +891,7 @@ public class ObjectInteraction : MonoBehaviour
         AddPlayerPerkLine("PerkDoubleJump", doubleJumpEnd, "double saut");
         AddPlayerPerkLine("PerkSpeed", speedEnd, "vitesse x1.5, endurance");
         AddPlayerPerkLine("PerkGrapple", grappleEnd, "regarde un GrapplePoint");
+        if (anchorActive) AddPlayerPerkLine("PerkAnchor", anchorEnd, "retour à l'ancre à la fin");
         if (playerMovement.IsGrappling)
             hudLines.Add("<color=#c080ff>Grappin :</color> traction en cours (Espace pour lâcher)");
 
