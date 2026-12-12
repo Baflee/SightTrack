@@ -67,6 +67,7 @@ public class FPSHands : MonoBehaviour
     private float landingOffset;
     private float landingVelocity;
     private bool wasGrounded = true;
+    private int lastLandingCount;   // [AJOUT]
     private Vector3 lastPlayerPosition;
 
     // [AJOUT] Mains baissées
@@ -161,7 +162,19 @@ public class FPSHands : MonoBehaviour
         verticalLag = Mathf.Lerp(verticalLag, Mathf.Clamp(-vy * airLag, -0.05f, 0.05f), 1f - Mathf.Exp(-10f * dt));
         if (grounded) verticalLag = Mathf.Lerp(verticalLag, 0f, 1f - Mathf.Exp(-12f * dt));
 
-        if (grounded && !wasGrounded) landingVelocity -= landingDip * 25f; // petit choc à l'atterrissage
+        // [MODIFIÉ] choc à l'atterrissage proportionnel à la hauteur de chute (mains plus lourdes après un grappin)
+        if (playerMovement != null)
+        {
+            if (playerMovement.LandingCount != lastLandingCount)
+            {
+                lastLandingCount = playerMovement.LandingCount;
+                landingVelocity -= landingDip * 25f * Mathf.Lerp(0.6f, 2.2f, playerMovement.LandingImpact);
+            }
+        }
+        else if (grounded && !wasGrounded)
+        {
+            landingVelocity -= landingDip * 25f;
+        }
         wasGrounded = grounded;
         // ressort amorti qui ramène à 0
         landingVelocity += (-landingOffset * 180f - landingVelocity * 18f) * dt;

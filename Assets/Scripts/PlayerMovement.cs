@@ -67,6 +67,14 @@ public class PlayerMovement : MonoBehaviour
     [SerializeField] private float crouchTransitionDuration = 0.2f; // [AJOUT] durée de la transition (secondes)
 
     // [AJOUT] Perks du joueur, activés par ObjectInteraction (tags PerkLowGravity / PerkDoubleJump / PerkSpeed)
+    // [AJOUT] Atterrissage : la force du choc dépend de la vitesse de chute
+    [Header("Atterrissage")]
+    [SerializeField] private float landingMinFallSpeed = 4f;    // en dessous (m/s) : pas de choc
+    [SerializeField] private float landingMaxFallSpeed = 18f;   // à partir de là : choc maximal
+    [Range(0f, 1f)]
+    [SerializeField] private float landingSlowdown = 0.5f;      // ralentissement après une grosse chute (0.5 = -50 %)
+    [SerializeField] private float landingRecoveryTime = 0.4f;  // durée du ralentissement (secondes)
+
     [Header("Perks joueur")]
     [SerializeField] private float lowGravityMultiplier = 0.35f;     // gravité à 35 % : sauts lunaires
     [SerializeField] private int extraAirJumps = 1;                  // sauts supplémentaires en l'air (PerkDoubleJump)
@@ -106,6 +114,16 @@ public class PlayerMovement : MonoBehaviour
     private bool perkDoubleJump;
     private bool perkSpeed;
     private int airJumpsUsed;
+
+    // [AJOUT] Atterrissage
+    private bool wasGrounded = true;
+    private float lowestAirVelocity;           // vitesse de chute la plus forte depuis le décollage
+    private float landingSlowTimer;
+    private float landingSlowAmount;
+
+    // Choc du dernier atterrissage (0 = léger, 1 = très lourd) et compteur : HeadBob, FPSHands, FPSLegs réagissent
+    public float LandingImpact { get; private set; }
+    public int LandingCount { get; private set; }
 
     // [AJOUT] Grappin
     private bool isGrappling;
@@ -207,6 +225,7 @@ public class PlayerMovement : MonoBehaviour
         isStandingStill = dt <= 0f || (moved.magnitude / dt) < standingSpeedThreshold;
 
         CheckGrounded();
+        DetectLanding(dt); // [AJOUT]
 
         // [AJOUT] pendant le grappin, le joueur est tiré vers le point : ni gravité ni ZQSD
         if (isGrappling)
@@ -235,6 +254,8 @@ public class PlayerMovement : MonoBehaviour
         UpdateStamina(dt); // [AJOUT]
         float targetSpeed = isCrouching ? crouchSpeed : (isSprinting ? sprintSpeed : moveSpeed);
         if (perkSpeed) targetSpeed *= speedPerkMultiplier; // [AJOUT] PerkSpeed
+        // [AJOUT] petit ralentissement juste après une grosse chute
+        if (landingSlowTimer > 0f) targetSpeed *= 1f - landingSlowAmount * (landingSlowTimer / Mathf.Max(landingRecoveryTime, 0.01f));
         // [AJOUT] essoufflé = plus lent ; la vitesse revient progressivement avec le souffle
         targetSpeed *= Mathf.Lerp(1f, exhaustedSpeedMultiplier, breathFatigue);
         currentMoveSpeed = Mathf.MoveTowards(currentMoveSpeed, targetSpeed, speedChangeRate * dt);
@@ -550,8 +571,36 @@ public class PlayerMovement : MonoBehaviour
         if (grappleLine != null) grappleLine.enabled = false;
     }
 
+    // [AJOUT] Détecte le moment où l'on touche le sol et calcule la force du choc
+    void DetectLanding(float dt)
+    {
+        if (landingSlowTimer > 0f) landingSlowTimer = Mathf.Max(landingSlowTimer - dt, 0f);
+
+        if (!isGrounded || isGrappling)
+        {
+            lowestAirVelocity = Mathf.Min(lowestAirVelocity, velocity.y);
+        }
+        else if (!wasGrounded)
+        {
+            float fallSpeed = -Mathf.Min(lowestAirVelocity, velocity.y);
+            float impact = Mathf.Clamp01((fallSpeed - landingMinFallSpeed) / Mathf.Max(landingMaxFallSpeed - landingMinFallSpeed, 0.01f));
+            if (impact > 0f)
+            {
+                LandingImpact = impact;
+                LandingCount++;
+                landingSlowAmount = landingSlowdown * impact;
+                landingSlowTimer = landingRecoveryTime;
+            }
+            lowestAirVelocity = 0f;
+        }
+
+        wasGrounded = isGrounded && !isGrappling;
+    }
+
     public void ResetVerticalVelocity()
     {
+        lowestAirVelocity = 0f; // [AJOUT] pas de faux atterrissage après Teleport / PastEcho
+        wasGrounded = true;
         if (isGrappling) EndGrapple(false); // [AJOUT] Teleport / PastEcho annulent le grappin
         airMomentum = Vector3.zero;         // [AJOUT] pas d'élan après une téléportation ou un rembobinage
         velocity.y = 0f;

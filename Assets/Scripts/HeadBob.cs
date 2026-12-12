@@ -43,6 +43,12 @@ public class HeadBob : MonoBehaviour
     [SerializeField] private float tiredBreathAmplitude = 0.022f;  // mètres
     [SerializeField] private float tiredBreathWhileMoving = 0.6f;  // on halète aussi en marchant (0 à 1)
 
+    // [AJOUT] Atterrissage : la tête se tasse puis remonte, selon la hauteur de chute (vertical uniquement)
+    [Header("Atterrissage")]
+    [SerializeField] private float landingDip = 0.14f;        // creux maximal (mètres) pour une très grosse chute
+    [SerializeField] private float landingStiffness = 110f;   // ressort : plus haut = remonte plus vite
+    [SerializeField] private float landingDamping = 17f;      // amorti : plus bas = petit rebond
+
     [Header("Transitions")]
     [SerializeField] private float blendSpeed = 4f;           // passage arrêt <-> marche
     [SerializeField] private float runBlendSpeed = 3f;        // passage marche <-> course
@@ -59,6 +65,9 @@ public class HeadBob : MonoBehaviour
     private float runWeight = 0f;     // 0 = marche, 1 = course
     private Vector3 smoothedOffset = Vector3.zero;
     private float smoothedTilt = 0f;
+    private int lastLandingCount;     // [AJOUT]
+    private float landingOffset;      // [AJOUT]
+    private float landingVelocity;    // [AJOUT]
     private float fatigue = 0f;       // [AJOUT] 0 = reposé, 1 = à bout de souffle (lissé)
 
     private void Start()
@@ -152,9 +161,21 @@ public class HeadBob : MonoBehaviour
         // Seule rotation : la petite inclinaison des épaules (aucun pivot ni hochement de tête)
         Quaternion rot = controllerActive ? Quaternion.Euler(0f, 0f, smoothedTilt) : Quaternion.identity;
 
-        transform.localPosition += smoothedOffset;
+        // [AJOUT] Atterrissage : impulsion vers le bas puis ressort amorti
+        if (playerMovement != null && playerMovement.LandingCount != lastLandingCount)
+        {
+            lastLandingCount = playerMovement.LandingCount;
+            float springFreq = Mathf.Sqrt(landingStiffness);
+            landingVelocity -= landingDip * playerMovement.LandingImpact * springFreq * 2.7f;
+        }
+        landingVelocity += (-landingOffset * landingStiffness - landingVelocity * landingDamping) * dt;
+        landingOffset += landingVelocity * dt;
+        if (!controllerActive) { landingOffset = 0f; landingVelocity = 0f; }
+
+        Vector3 finalOffset = smoothedOffset + new Vector3(0f, landingOffset, 0f);
+        transform.localPosition += finalOffset;
         transform.localRotation = transform.localRotation * rot;
-        appliedOffset = smoothedOffset;
+        appliedOffset = finalOffset;
         appliedRotation = rot;
     }
 

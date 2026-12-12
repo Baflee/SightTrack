@@ -27,6 +27,10 @@ public class FPSLegs : MonoBehaviour
     [SerializeField] private float footLift = 0.12f;          // hauteur du pied levé
     [SerializeField] private float maxStepLength = 0.65f;
 
+    [Header("Atterrissage")]
+    [SerializeField] private float landingSquash = 0.28f;      // [AJOUT] les hanches descendent, genoux pliés (mètres)
+    [SerializeField] private float landingSquashTime = 0.4f;   // [AJOUT] durée de la récupération
+
     [Header("Accroupi / en l'air")]
     [SerializeField] private float crouchHipDrop = 0.38f;     // les hanches descendent, les genoux plient
     [SerializeField] private float airTuck = 0.22f;           // pieds repliés en l'air
@@ -43,6 +47,8 @@ public class FPSLegs : MonoBehaviour
     private float runWeight;
     private float crouchWeight;
     private float airWeight;
+    private int lastLandingCount;   // [AJOUT]
+    private float squash;           // [AJOUT] 0 -> 1 juste après un atterrissage
     private float facingYaw;
     private float direction = 1f;
 
@@ -107,6 +113,15 @@ public class FPSLegs : MonoBehaviour
         crouchWeight = Mathf.MoveTowards(crouchWeight, crouching ? 1f : 0f, 5f * dt);
         airWeight = Mathf.MoveTowards(airWeight, grounded ? 0f : 1f, 6f * dt);
 
+        // [AJOUT] atterrissage : genoux pliés selon la force du choc, puis on se redresse
+        if (pm != null && pm.LandingCount != lastLandingCount)
+        {
+            lastLandingCount = pm.LandingCount;
+            squash = Mathf.Max(squash, pm.LandingImpact);
+            airWeight = 0f; // pieds posés tout de suite
+        }
+        squash = Mathf.MoveTowards(squash, 0f, dt / Mathf.Max(landingSquashTime, 0.05f));
+
         // --- Orientation des jambes : vers la direction du mouvement (marche arrière = jambes de face) ---
         if (speed > 0.3f)
         {
@@ -128,7 +143,8 @@ public class FPSLegs : MonoBehaviour
         // --- Position du bassin : sol (bas de la capsule) + longueur de jambe ---
         float groundY = cc.center.y - cc.height * 0.5f;
         float legLength = thighLength + shinLength + 0.06f;
-        float hipY = groundY + legLength - 0.04f - crouchHipDrop * crouchWeight;
+        float hipY = groundY + legLength - 0.04f - crouchHipDrop * crouchWeight
+                     - landingSquash * Mathf.SmoothStep(0f, 1f, squash); // [AJOUT]
         legsRoot.localPosition = new Vector3(0f, hipY, -bodyBackOffset);
         legsRoot.localRotation = Quaternion.Euler(0f, facingYaw, 0f);
 
