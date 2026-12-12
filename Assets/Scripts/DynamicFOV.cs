@@ -9,6 +9,10 @@ public class DynamicFOV : MonoBehaviour
     [SerializeField] private float sprintFovBoost = 8f;      // degrés ajoutés en sprint
     [SerializeField] private float sprintBlendSpeed = 6f;    // vitesse d'ouverture / retour
 
+    [Header("Grappin")]
+    [SerializeField] private float grappleFovBoost = 12f;    // [AJOUT] la vision s'élargit pendant la traction
+    [SerializeField] private float grappleBlendSpeed = 8f;
+
     [Header("Essoufflement")]
     [SerializeField] private float tiredFovReduction = 3f;   // degrés retirés à bout de souffle
     [SerializeField] private float tiredBlendSpeed = 2f;
@@ -18,6 +22,7 @@ public class DynamicFOV : MonoBehaviour
     private float baseFov;
     private float sprintAmount;   // 0 -> 1
     private float tiredAmount;    // 0 -> 1
+    private float grappleAmount;  // [AJOUT] 0 -> 1
 
     private void Start()
     {
@@ -44,8 +49,12 @@ public class DynamicFOV : MonoBehaviour
 
         sprintAmount = Mathf.Lerp(sprintAmount, sprinting ? 1f : 0f, 1f - Mathf.Exp(-sprintBlendSpeed * dt));
         tiredAmount = Mathf.Lerp(tiredAmount, fatigue, 1f - Mathf.Exp(-tiredBlendSpeed * dt));
+        bool grappling = playerMovement != null && playerMovement.IsGrappling;
+        grappleAmount = Mathf.Lerp(grappleAmount, grappling ? 1f : 0f, 1f - Mathf.Exp(-grappleBlendSpeed * dt));
 
-        cam.fieldOfView = baseFov + sprintFovBoost * sprintAmount - tiredFovReduction * tiredAmount;
+        // [MODIFIÉ] le sprint et le grappin ne s'additionnent pas : on garde le plus fort
+        float speedBoost = Mathf.Max(sprintFovBoost * sprintAmount, grappleFovBoost * grappleAmount);
+        cam.fieldOfView = baseFov + speedBoost - tiredFovReduction * tiredAmount;
     }
 
     // Si le script est désactivé, la caméra retrouve son FOV d'origine

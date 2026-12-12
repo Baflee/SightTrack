@@ -77,7 +77,15 @@ public class PlayerMovement : MonoBehaviour
 
     // [AJOUT] Grappin du regard (PerkGrapple -> surfaces GrapplePoint), déclenché par ObjectInteraction
     [Header("Grappin (PerkGrapple)")]
-    [SerializeField] private float grappleSpeed = 20f;          // vitesse de traction (m/s)
+    // [MODIFIÉ] traction physique : le câble accélère le joueur, la gravité courbe la trajectoire, l'élan est conservé
+    [SerializeField] private float grapplePull = 45f;           // force de traction (m/s²) : plus haut = plus nerveux
+    [SerializeField] private float grappleMaxSpeed = 24f;       // vitesse maximale pendant la traction
+    [Range(0f, 1f)]
+    [SerializeField] private float grappleGravity = 0.5f;       // part de gravité pendant la traction (courbe en arc)
+    [Range(0f, 1f)]
+    [SerializeField] private float grappleKeepMomentum = 0.35f; // élan conservé en lâchant (0 = arrêt net)
+    [SerializeField] private float airMomentumDrag = 4f;        // l'élan s'épuise en l'air...
+    [SerializeField] private float groundMomentumDrag = 12f;    // ...et vite au sol
     [SerializeField] private float grappleStopDistance = 1.2f;  // arrêt à cette distance du point
     [SerializeField] private float grappleEndHop = 1f;          // petit bond à l'arrivée pour se hisser (mètres)
     [SerializeField] private float grappleMaxTime = 2.5f;       // sécurité : le grappin lâche après ce temps
@@ -105,6 +113,8 @@ public class PlayerMovement : MonoBehaviour
     private float grappleTimer;
     private float grappleStuckTimer;
     private LineRenderer grappleLine;
+    private Vector3 grappleVelocity;           // [AJOUT] vitesse pendant la traction
+    private Vector3 airMomentum;               // [AJOUT] élan horizontal conservé après le grappin
 
     public bool IsGrappling { get { return isGrappling; } }
     private bool isSprinting;                  // [AJOUT]
@@ -229,7 +239,11 @@ public class PlayerMovement : MonoBehaviour
         targetSpeed *= Mathf.Lerp(1f, exhaustedSpeedMultiplier, breathFatigue);
         currentMoveSpeed = Mathf.MoveTowards(currentMoveSpeed, targetSpeed, speedChangeRate * dt);
         Vector3 move = input * currentMoveSpeed;
-        characterController.Move((move + Vector3.up * velocity.y) * dt);
+
+        // [AJOUT] élan du grappin : s'épuise lentement en l'air, vite au sol, et s'arrête contre un mur
+        airMomentum = Vector3.MoveTowards(airMomentum, Vector3.zero, (isGrounded ? groundMomentumDrag : airMomentumDrag) * dt);
+        CollisionFlags flags = characterController.Move((move + airMomentum + Vector3.up * velocity.y) * dt);
+        if ((flags & CollisionFlags.Sides) != 0) airMomentum *= 0.3f;
     }
 
     void CheckGrounded()
@@ -432,8 +446,14 @@ public class PlayerMovement : MonoBehaviour
         grapplePoint = point;
         grappleTimer = 0f;
         grappleStuckTimer = 0f;
-        velocity.y = 0f;
         airJumpsUsed = 0;
+
+        // [MODIFIÉ] départ en douceur : on garde la vitesse actuelle + une petite impulsion vers le point
+        Vector3 center = transform.TransformPoint(characterController.center);
+        Vector3 dir = (point - center).normalized;
+        grappleVelocity = airMomentum + Vector3.up * Mathf.Max(velocity.y, 0f) + dir * 4f;
+        velocity.y = 0f;
+        airMomentum = Vector3.zero;
     }
 
     void UpdateGrapple(float dt)
@@ -451,13 +471,25 @@ public class PlayerMovement : MonoBehaviour
             return;
         }
 
-        float stepLength = Mathf.Min(grappleSpeed * dt, distance - grappleStopDistance);
+        // [MODIFIÉ] physique du câble : accélération vers le point + gravité partielle (trajectoire en arc)
+        Vector3 dir = toPoint / distance;
+        grappleVelocity += dir * grapplePull * dt;
+        grappleVelocity.y += BaseGravity * grappleGravity * dt;
+
+        // Le câble corrige peu à peu les écarts sur les côtés (pas d'orbite autour du point)
+        Vector3 along = dir * Vector3.Dot(grappleVelocity, dir);
+        Vector3 lateral = grappleVelocity - along;
+        grappleVelocity = along + lateral * Mathf.Clamp01(1f - 3f * dt);
+
+        if (grappleVelocity.magnitude > grappleMaxSpeed) grappleVelocity = grappleVelocity.normalized * grappleMaxSpeed;
+
+        Vector3 step = grappleVelocity * dt;
         Vector3 before = transform.position;
-        characterController.Move(toPoint / distance * stepLength);
+        characterController.Move(step);
 
         // Bloqué par un obstacle : on lâche
         float moved = (transform.position - before).magnitude;
-        grappleStuckTimer = moved < stepLength * 0.2f ? grappleStuckTimer + dt : 0f;
+        grappleStuckTimer = moved < step.magnitude * 0.2f ? grappleStuckTimer + dt : 0f;
         if (grappleStuckTimer > 0.15f)
         {
             EndGrapple(true);
@@ -470,7 +502,13 @@ public class PlayerMovement : MonoBehaviour
     void EndGrapple(bool hop)
     {
         isGrappling = false;
-        velocity.y = hop ? Mathf.Sqrt(Mathf.Max(grappleEndHop, 0f) * -2f * Mathf.Min(BaseGravity, -0.01f)) : 0f;
+
+        // [MODIFIÉ] on garde une partie de l'élan : le joueur est projeté au lieu de s'arrêter net
+        Vector3 keep = grappleVelocity * grappleKeepMomentum;
+        airMomentum = new Vector3(keep.x, 0f, keep.z);
+        float hopVelocity = hop ? Mathf.Sqrt(Mathf.Max(grappleEndHop, 0f) * -2f * Mathf.Min(BaseGravity, -0.01f)) : 0f;
+        velocity.y = Mathf.Max(keep.y, hopVelocity);
+        grappleVelocity = Vector3.zero;
         if (grappleLine != null) grappleLine.enabled = false;
     }
 
@@ -515,6 +553,7 @@ public class PlayerMovement : MonoBehaviour
     public void ResetVerticalVelocity()
     {
         if (isGrappling) EndGrapple(false); // [AJOUT] Teleport / PastEcho annulent le grappin
+        airMomentum = Vector3.zero;         // [AJOUT] pas d'élan après une téléportation ou un rembobinage
         velocity.y = 0f;
         isJumping = false;
     }
