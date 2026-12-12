@@ -7,6 +7,7 @@ using System.Collections.Generic;
 //   Déplacement : Forward, Backward, Crouch, StableCrouch, StableJump, Teleport
 //   Temps       : SlowTime, FastTime, SlowTimePerk, FastTimePerk (+ versions Consume), PastEcho
 //   Pouvoirs    : PerkAttract, PerkRepel (+ versions Consume) -> objets Movable, ImmunityPerk
+//   Joueur      : PerkLowGravity, PerkDoubleJump, PerkSpeed (+ versions Consume)
 // Nécessite PlayerMovement sur le joueur (gravité, saut, accroupissement).
 public class ObjectInteraction : MonoBehaviour
 {
@@ -113,6 +114,11 @@ public class ObjectInteraction : MonoBehaviour
     private float gazePowerEndRealtime = -1f;
     private float gazePowerSign;          // -1 = attirer, +1 = repousser
     private string gazePowerName = "";
+
+    // Perks du joueur (cumulables entre eux)
+    private float lowGravityEnd = -1f;
+    private float doubleJumpEnd = -1f;
+    private float speedEnd = -1f;
     private Collider gazeMoveTarget;      // objet Movable déplacé cette frame
     private float gazeMoveSign;
 
@@ -176,6 +182,8 @@ public class ObjectInteraction : MonoBehaviour
 
         CheckObject();
         UpdateTimeScale();
+        float now = Time.unscaledTime;
+        playerMovement.SetPlayerPerks(now < lowGravityEnd, now < doubleJumpEnd, now < speedEnd);
         MoveGazeTargetWithoutPhysics();
 
         // Déplacement horizontal lissé (la gravité est gérée par PlayerMovement)
@@ -335,6 +343,14 @@ public class ObjectInteraction : MonoBehaviour
                     gazeMoveSign = gazePowerSign;
                 }
                 break;
+
+            // --- Perks du joueur (bloqués à 20 s tant qu'on regarde le bloc) ---
+            case "PerkLowGravity": lowGravityEnd = Time.unscaledTime + perkDuration; break;
+            case "PerkDoubleJump": doubleJumpEnd = Time.unscaledTime + perkDuration; break;
+            case "PerkSpeed": speedEnd = Time.unscaledTime + perkDuration; break;
+            case "PerkLowGravityConsume": ConsumeBlock(col); lowGravityEnd = Time.unscaledTime + perkDuration; break;
+            case "PerkDoubleJumpConsume": ConsumeBlock(col); doubleJumpEnd = Time.unscaledTime + perkDuration; break;
+            case "PerkSpeedConsume": ConsumeBlock(col); speedEnd = Time.unscaledTime + perkDuration; break;
 
             case "ImmunityPerk":
                 ResetAllPerks();
@@ -511,7 +527,13 @@ public class ObjectInteraction : MonoBehaviour
     // ImmunityPerk : annule tous les perks et pouvoirs en cours
     private void ResetAllPerks()
     {
-        bool somethingWasActive = Time.unscaledTime < perkEndRealtime || IsGazePowerActive();
+        float now = Time.unscaledTime;
+        bool somethingWasActive = now < perkEndRealtime || IsGazePowerActive()
+                                  || now < lowGravityEnd || now < doubleJumpEnd || now < speedEnd;
+
+        lowGravityEnd = -1f;
+        doubleJumpEnd = -1f;
+        speedEnd = -1f;
 
         perkEndRealtime = -1f;
         activePerkScale = 1f;
@@ -781,6 +803,11 @@ public class ObjectInteraction : MonoBehaviour
         }
         if (gazeMoveTarget != null)
             hudLines.Add("<color=#ffb060>Movable :</color> " + (gazeMoveSign < 0f ? "attire " : "repousse ") + gazeMoveTarget.name);
+        // Perks du joueur
+        AddPlayerPerkLine("PerkLowGravity", lowGravityEnd, "sauts lunaires");
+        AddPlayerPerkLine("PerkDoubleJump", doubleJumpEnd, "double saut");
+        AddPlayerPerkLine("PerkSpeed", speedEnd, "vitesse x1.5, endurance");
+
         if (Time.unscaledTime < perkResetFlashUntil)
             hudLines.Add("<color=#ff80ff>ImmunityPerk :</color> perks annulés");
 
@@ -792,6 +819,15 @@ public class ObjectInteraction : MonoBehaviour
         GUI.Box(new Rect(10f, 10f, width, hudLines.Count * lineHeight + 12f), GUIContent.none);
         for (int i = 0; i < hudLines.Count; i++)
             GUI.Label(new Rect(18f, 16f + i * lineHeight, width - 16f, lineHeight), hudLines[i], hudStyle);
+    }
+
+    private void AddPlayerPerkLine(string perkName, float endTime, string effect)
+    {
+        if (Time.unscaledTime >= endTime) return;
+        bool holding = !isRewinding && !lookTooClose && lookTagName.StartsWith(perkName);
+        hudLines.Add("<color=#c080ff>" + perkName + " :</color> " + effect + ", "
+                     + Mathf.CeilToInt(endTime - Time.unscaledTime) + " s restantes"
+                     + (holding ? " (bloqué tant que tu regardes)" : ""));
     }
 
     #endregion

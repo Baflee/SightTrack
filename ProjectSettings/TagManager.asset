@@ -28,6 +28,12 @@ TagManager:
   - PerkAttractConsume
   - PerkRepelConsume
   - Movable
+  - PerkLowGravity
+  - PerkDoubleJump
+  - PerkSpeed
+  - PerkLowGravityConsume
+  - PerkDoubleJumpConsume
+  - PerkSpeedConsume
   layers:
   - Default
   - TransparentFX

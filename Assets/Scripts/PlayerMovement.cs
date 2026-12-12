@@ -37,7 +37,8 @@ public class PlayerMovement : MonoBehaviour
     [SerializeField] private float exhaustedSpeedMultiplier = 0.55f; // vitesse à bout de souffle (0.55 = 55 %)
     [SerializeField] private float regenDelay = 1f;             // pause avant que la recharge commence (secondes)
     [SerializeField] private float exhaustedThreshold = 30f;    // à bout de souffle : sprint bloqué jusqu'à ce niveau
-    [SerializeField] private float jumpStaminaCost = 15f;       // [AJOUT] coût d'un saut (Espace) ; pas de saut si pas assez
+    // [MODIFIÉ] saut moins coûteux : 10 au lieu de 15 (champ renommé pour que Unity prenne la nouvelle valeur)
+    [SerializeField] private float jumpCost = 10f;              // coût d'un saut au sol (Espace)
     [SerializeField] private bool showStaminaBar = true;        // barre en bas à gauche de l'écran
 
     [Header("Saut (Espace) et gravité")]
@@ -49,14 +50,30 @@ public class PlayerMovement : MonoBehaviour
     public float gravity = -9.81f;    // utilisée seulement si useProjectGravity est décoché
 
     // [AJOUT] gravité réellement appliquée au joueur
-    public float CurrentGravity
+    // [MODIFIÉ] gravité normale du joueur, sans perk
+    public float BaseGravity
     {
         get { return useProjectGravity ? Physics.gravity.y * gravityMultiplier : gravity; }
+    }
+
+    // [MODIFIÉ] gravité réellement appliquée (réduite par PerkLowGravity)
+    public float CurrentGravity
+    {
+        get { return BaseGravity * (perkLowGravity ? lowGravityMultiplier : 1f); }
     }
 
     [Header("Accroupi (Ctrl)")]
     public float crouchHeight = 1f;
     [SerializeField] private float crouchTransitionDuration = 0.2f; // [AJOUT] durée de la transition (secondes)
+
+    // [AJOUT] Perks du joueur, activés par ObjectInteraction (tags PerkLowGravity / PerkDoubleJump / PerkSpeed)
+    [Header("Perks joueur")]
+    [SerializeField] private float lowGravityMultiplier = 0.35f;     // gravité à 35 % : sauts lunaires
+    [SerializeField] private int extraAirJumps = 1;                  // sauts supplémentaires en l'air (PerkDoubleJump)
+    [Range(0f, 1f)]
+    [SerializeField] private float airJumpCostFactor = 0f;           // coût du double saut (0 = gratuit, 1 = comme un saut)
+    [SerializeField] private float speedPerkMultiplier = 1.5f;       // vitesse x1.5 (PerkSpeed)
+    [SerializeField] private float speedPerkStaminaFactor = 0.5f;    // l'endurance se vide 2x moins vite (PerkSpeed)
 
     [Header("Debug")]
     [SerializeField] private bool logGroundState = false; // [MODIFIÉ] le log à chaque frame est maintenant désactivé par défaut
@@ -66,6 +83,12 @@ public class PlayerMovement : MonoBehaviour
     private bool isGrounded;
     private bool isCrouching;
     private bool isJumping;
+
+    // [AJOUT] Perks actifs (mis à jour chaque frame par ObjectInteraction)
+    private bool perkLowGravity;
+    private bool perkDoubleJump;
+    private bool perkSpeed;
+    private int airJumpsUsed;
     private bool isSprinting;                  // [AJOUT]
     private float currentMoveSpeed;            // [AJOUT] vitesse lissée (marche / sprint / accroupi)
 
@@ -158,6 +181,7 @@ public class PlayerMovement : MonoBehaviour
         // [MODIFIÉ] on ne colle au sol que si on descend : sinon le saut était annulé dès la frame suivante
         if (isGrounded && velocity.y < 0f)
         {
+            airJumpsUsed = 0; // [AJOUT] double saut rechargé au sol
             velocity.y = -2f;
             isJumping = false;
         }
@@ -173,6 +197,7 @@ public class PlayerMovement : MonoBehaviour
         UpdateSprint(input);
         UpdateStamina(dt); // [AJOUT]
         float targetSpeed = isCrouching ? crouchSpeed : (isSprinting ? sprintSpeed : moveSpeed);
+        if (perkSpeed) targetSpeed *= speedPerkMultiplier; // [AJOUT] PerkSpeed
         // [AJOUT] essoufflé = plus lent ; la vitesse revient progressivement avec le souffle
         targetSpeed *= Mathf.Lerp(1f, exhaustedSpeedMultiplier, breathFatigue);
         currentMoveSpeed = Mathf.MoveTowards(currentMoveSpeed, targetSpeed, speedChangeRate * dt);
@@ -217,7 +242,8 @@ public class PlayerMovement : MonoBehaviour
     {
         if (isSprinting)
         {
-            stamina = Mathf.Max(stamina - sprintStaminaDrain * dt, 0f);
+            float drain = sprintStaminaDrain * (perkSpeed ? speedPerkStaminaFactor : 1f); // [MODIFIÉ] PerkSpeed
+            stamina = Mathf.Max(stamina - drain * dt, 0f);
             regenTimer = 0f;
             if (stamina <= 0f)
             {
@@ -331,21 +357,26 @@ public class PlayerMovement : MonoBehaviour
 
     void HandleJump()
     {
-        if (isGrounded && Input.GetKeyDown(KeyCode.Space) && !isCrouching)
+        if (!Input.GetKeyDown(KeyCode.Space) || isCrouching) return;
+
+        // [MODIFIÉ] au sol : saut normal ; en l'air : double saut si PerkDoubleJump est actif
+        bool airJump = !isGrounded;
+        if (airJump && (!perkDoubleJump || airJumpsUsed >= extraAirJumps)) return;
+
+        // [MODIFIÉ] coût du saut : double saut gratuit par défaut, et 2x moins cher sous PerkSpeed
+        float cost = jumpCost * (airJump ? airJumpCostFactor : 1f) * (perkSpeed ? speedPerkStaminaFactor : 1f);
+        if (stamina < cost) return;
+        if (airJump) airJumpsUsed++;
+
+        stamina -= cost;
+        if (cost > 0f) regenTimer = 0f;       // la recharge repart de zéro après un saut payant
+        if (cost > 0f && stamina <= 0f)
         {
-            // [AJOUT] le saut coûte de l'endurance : impossible si la réserve est trop basse
-            if (stamina < jumpStaminaCost) return;
-
-            stamina -= jumpStaminaCost;
-            regenTimer = 0f;                      // la recharge repart de zéro après un saut
-            if (stamina <= 0f)
-            {
-                stamina = 0f;
-                isExhausted = true;
-            }
-
-            Jump(jumpForce);
+            stamina = 0f;
+            isExhausted = true;
         }
+
+        Jump(jumpForce);
     }
 
     // [AJOUT] --- Commandes utilisées par ObjectInteraction ---
@@ -353,8 +384,17 @@ public class PlayerMovement : MonoBehaviour
     // Saut d'une hauteur donnée (en mètres) : Espace et tag StableJump
     public void Jump(float height)
     {
-        velocity.y = Mathf.Sqrt(Mathf.Max(height, 0f) * -2f * Mathf.Min(CurrentGravity, -0.01f)); // [MODIFIÉ]
+        // [MODIFIÉ] impulsion calculée avec la gravité normale : sous PerkLowGravity, on monte bien plus haut
+        velocity.y = Mathf.Sqrt(Mathf.Max(height, 0f) * -2f * Mathf.Min(BaseGravity, -0.01f));
         isJumping = true;
+    }
+
+    // [AJOUT] Perks du joueur, appelé chaque frame par ObjectInteraction
+    public void SetPlayerPerks(bool lowGravity, bool doubleJump, bool speed)
+    {
+        perkLowGravity = lowGravity;
+        perkDoubleJump = doubleJump;
+        perkSpeed = speed;
     }
 
     // Annule la vitesse verticale (après Teleport ou PastEcho)
