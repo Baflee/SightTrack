@@ -7,7 +7,7 @@ using System.Collections.Generic;
 //   Déplacement : Forward, Backward, Crouch, StableCrouch, StableJump, Teleport
 //   Temps       : SlowTime, FastTime, SlowTimePerk, FastTimePerk (+ versions Consume), PastEcho
 //   Pouvoirs    : PerkAttract, PerkRepel (+ versions Consume) -> objets Movable, ImmunityPerk
-//   Joueur      : PerkLowGravity, PerkDoubleJump, PerkSpeed (+ versions Consume)
+//   Joueur      : PerkLowGravity, PerkDoubleJump, PerkSpeed, PerkGrapple (+ versions Consume)
 // Nécessite PlayerMovement sur le joueur (gravité, saut, accroupissement).
 public class ObjectInteraction : MonoBehaviour
 {
@@ -58,6 +58,10 @@ public class ObjectInteraction : MonoBehaviour
     [SerializeField] private bool movablePhysics = true;        // Rigidbody automatique sur les Movable
     [SerializeField] private float movableMass = 5f;
     [SerializeField] private bool freezeMovableRotation = false;
+
+    [Header("Grappin (PerkGrapple -> GrapplePoint)")]
+    [SerializeField] private float grappleRange = 30f;       // portée du grappin (plus loin que le regard normal)
+    [SerializeField] private float grappleMinDistance = 3f;  // trop près : pas de grappin
 
     [Header("Debug")]
     [SerializeField] private bool showTagHud = true;
@@ -119,6 +123,8 @@ public class ObjectInteraction : MonoBehaviour
     private float lowGravityEnd = -1f;
     private float doubleJumpEnd = -1f;
     private float speedEnd = -1f;
+    private float grappleEnd = -1f;
+    private Collider grappleLockCollider;   // un grappin par regard
     private Collider gazeMoveTarget;      // objet Movable déplacé cette frame
     private float gazeMoveSign;
 
@@ -180,7 +186,16 @@ public class ObjectInteraction : MonoBehaviour
         lookingAtFastTime = false;
         gazeMoveTarget = null;
 
-        CheckObject();
+        TryGrapple();
+        if (playerMovement.IsGrappling)
+        {
+            targetSpeed = 0f;     // pendant le grappin, les tags de déplacement ne s'appliquent pas
+            currentSpeed = 0f;
+        }
+        else
+        {
+            CheckObject();
+        }
         UpdateTimeScale();
         float now = Time.unscaledTime;
         playerMovement.SetPlayerPerks(now < lowGravityEnd, now < doubleJumpEnd, now < speedEnd);
@@ -351,11 +366,34 @@ public class ObjectInteraction : MonoBehaviour
             case "PerkLowGravityConsume": ConsumeBlock(col); lowGravityEnd = Time.unscaledTime + perkDuration; break;
             case "PerkDoubleJumpConsume": ConsumeBlock(col); doubleJumpEnd = Time.unscaledTime + perkDuration; break;
             case "PerkSpeedConsume": ConsumeBlock(col); speedEnd = Time.unscaledTime + perkDuration; break;
+            case "PerkGrapple": grappleEnd = Time.unscaledTime + perkDuration; break;
+            case "PerkGrappleConsume": ConsumeBlock(col); grappleEnd = Time.unscaledTime + perkDuration; break;
 
             case "ImmunityPerk":
                 ResetAllPerks();
                 break;
         }
+    }
+
+    // Grappin : pendant PerkGrapple, regarder un GrapplePoint (jusqu'à 30 m) tire le joueur vers lui
+    private void TryGrapple()
+    {
+        if (isRewinding || camTransform == null || playerMovement.IsGrappling) return;
+        if (Time.unscaledTime >= grappleEnd) { grappleLockCollider = null; return; }
+
+        if (!Physics.Raycast(camTransform.position, camTransform.forward, out RaycastHit hit, grappleRange)
+            || hit.collider.tag != "GrapplePoint")
+        {
+            grappleLockCollider = null; // on regarde ailleurs : un nouveau grappin sera possible
+            return;
+        }
+
+        if (hit.collider == grappleLockCollider) return;
+        if (Vector3.Distance(camTransform.position, hit.point) < grappleMinDistance) return;
+
+        grappleLockCollider = hit.collider;
+        currentSpeed = 0f;
+        playerMovement.StartGrapple(hit.point + hit.normal * 0.6f); // un peu devant la surface
     }
 
     private Vector3 PlanarForward()
@@ -529,8 +567,9 @@ public class ObjectInteraction : MonoBehaviour
     {
         float now = Time.unscaledTime;
         bool somethingWasActive = now < perkEndRealtime || IsGazePowerActive()
-                                  || now < lowGravityEnd || now < doubleJumpEnd || now < speedEnd;
+                                  || now < lowGravityEnd || now < doubleJumpEnd || now < speedEnd || now < grappleEnd;
 
+        grappleEnd = -1f;
         lowGravityEnd = -1f;
         doubleJumpEnd = -1f;
         speedEnd = -1f;
@@ -807,6 +846,9 @@ public class ObjectInteraction : MonoBehaviour
         AddPlayerPerkLine("PerkLowGravity", lowGravityEnd, "sauts lunaires");
         AddPlayerPerkLine("PerkDoubleJump", doubleJumpEnd, "double saut");
         AddPlayerPerkLine("PerkSpeed", speedEnd, "vitesse x1.5, endurance");
+        AddPlayerPerkLine("PerkGrapple", grappleEnd, "regarde un GrapplePoint");
+        if (playerMovement.IsGrappling)
+            hudLines.Add("<color=#c080ff>Grappin :</color> traction en cours (Espace pour lâcher)");
 
         if (Time.unscaledTime < perkResetFlashUntil)
             hudLines.Add("<color=#ff80ff>ImmunityPerk :</color> perks annulés");

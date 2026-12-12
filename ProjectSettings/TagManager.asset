@@ -34,6 +34,9 @@ TagManager:
   - PerkLowGravityConsume
   - PerkDoubleJumpConsume
   - PerkSpeedConsume
+  - PerkGrapple
+  - PerkGrappleConsume
+  - GrapplePoint
   layers:
   - Default
   - TransparentFX

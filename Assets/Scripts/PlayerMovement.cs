@@ -75,6 +75,15 @@ public class PlayerMovement : MonoBehaviour
     [SerializeField] private float speedPerkMultiplier = 1.5f;       // vitesse x1.5 (PerkSpeed)
     [SerializeField] private float speedPerkStaminaFactor = 0.5f;    // l'endurance se vide 2x moins vite (PerkSpeed)
 
+    // [AJOUT] Grappin du regard (PerkGrapple -> surfaces GrapplePoint), déclenché par ObjectInteraction
+    [Header("Grappin (PerkGrapple)")]
+    [SerializeField] private float grappleSpeed = 20f;          // vitesse de traction (m/s)
+    [SerializeField] private float grappleStopDistance = 1.2f;  // arrêt à cette distance du point
+    [SerializeField] private float grappleEndHop = 1f;          // petit bond à l'arrivée pour se hisser (mètres)
+    [SerializeField] private float grappleMaxTime = 2.5f;       // sécurité : le grappin lâche après ce temps
+    [SerializeField] private bool showGrappleLine = true;       // câble visible
+    [SerializeField] private Color grappleLineColor = new Color(0.7f, 0.95f, 1f);
+
     [Header("Debug")]
     [SerializeField] private bool logGroundState = false; // [MODIFIÉ] le log à chaque frame est maintenant désactivé par défaut
 
@@ -89,6 +98,15 @@ public class PlayerMovement : MonoBehaviour
     private bool perkDoubleJump;
     private bool perkSpeed;
     private int airJumpsUsed;
+
+    // [AJOUT] Grappin
+    private bool isGrappling;
+    private Vector3 grapplePoint;
+    private float grappleTimer;
+    private float grappleStuckTimer;
+    private LineRenderer grappleLine;
+
+    public bool IsGrappling { get { return isGrappling; } }
     private bool isSprinting;                  // [AJOUT]
     private float currentMoveSpeed;            // [AJOUT] vitesse lissée (marche / sprint / accroupi)
 
@@ -147,6 +165,7 @@ public class PlayerMovement : MonoBehaviour
 
         originalHeight = characterController.height;
         originalCenter = characterController.center;
+        CreateGrappleLine(); // [AJOUT]
         currentMoveSpeed = moveSpeed; // [AJOUT]
         lastPosition = transform.position; // [AJOUT]
         stamina = maxStamina;         // [AJOUT] endurance pleine au départ
@@ -178,6 +197,14 @@ public class PlayerMovement : MonoBehaviour
         isStandingStill = dt <= 0f || (moved.magnitude / dt) < standingSpeedThreshold;
 
         CheckGrounded();
+
+        // [AJOUT] pendant le grappin, le joueur est tiré vers le point : ni gravité ni ZQSD
+        if (isGrappling)
+        {
+            UpdateGrapple(dt);
+            return;
+        }
+
         // [MODIFIÉ] on ne colle au sol que si on descend : sinon le saut était annulé dès la frame suivante
         if (isGrounded && velocity.y < 0f)
         {
@@ -398,8 +425,96 @@ public class PlayerMovement : MonoBehaviour
     }
 
     // Annule la vitesse verticale (après Teleport ou PastEcho)
+    // [AJOUT] --- Grappin ---
+    public void StartGrapple(Vector3 point)
+    {
+        isGrappling = true;
+        grapplePoint = point;
+        grappleTimer = 0f;
+        grappleStuckTimer = 0f;
+        velocity.y = 0f;
+        airJumpsUsed = 0;
+    }
+
+    void UpdateGrapple(float dt)
+    {
+        grappleTimer += dt;
+
+        Vector3 center = transform.TransformPoint(characterController.center);
+        Vector3 toPoint = grapplePoint - center;
+        float distance = toPoint.magnitude;
+
+        // Arrivé, trop long, ou Espace pour lâcher : petit bond pour se hisser
+        if (distance <= grappleStopDistance || grappleTimer > grappleMaxTime || Input.GetKeyDown(KeyCode.Space))
+        {
+            EndGrapple(true);
+            return;
+        }
+
+        float stepLength = Mathf.Min(grappleSpeed * dt, distance - grappleStopDistance);
+        Vector3 before = transform.position;
+        characterController.Move(toPoint / distance * stepLength);
+
+        // Bloqué par un obstacle : on lâche
+        float moved = (transform.position - before).magnitude;
+        grappleStuckTimer = moved < stepLength * 0.2f ? grappleStuckTimer + dt : 0f;
+        if (grappleStuckTimer > 0.15f)
+        {
+            EndGrapple(true);
+            return;
+        }
+
+        UpdateGrappleLine();
+    }
+
+    void EndGrapple(bool hop)
+    {
+        isGrappling = false;
+        velocity.y = hop ? Mathf.Sqrt(Mathf.Max(grappleEndHop, 0f) * -2f * Mathf.Min(BaseGravity, -0.01f)) : 0f;
+        if (grappleLine != null) grappleLine.enabled = false;
+    }
+
+    void CreateGrappleLine()
+    {
+        if (!showGrappleLine) return;
+
+        GameObject go = new GameObject("Grappin (câble)");
+        go.transform.SetParent(transform, false);
+        grappleLine = go.AddComponent<LineRenderer>();
+        grappleLine.positionCount = 2;
+        grappleLine.startWidth = 0.025f;
+        grappleLine.endWidth = 0.015f;
+        grappleLine.useWorldSpace = true;
+        grappleLine.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+
+        Shader shader = Shader.Find("Sprites/Default");
+        if (shader == null) shader = Shader.Find("Universal Render Pipeline/Unlit");
+        grappleLine.material = new Material(shader);
+        grappleLine.startColor = grappleLineColor;
+        grappleLine.endColor = grappleLineColor;
+        grappleLine.enabled = false;
+    }
+
+    void UpdateGrappleLine()
+    {
+        if (grappleLine == null) return;
+        // Le câble part du bas droit de la vue (comme depuis la main) jusqu'au point
+        Vector3 start = cameraTransform != null
+            ? cameraTransform.position + cameraTransform.right * 0.2f - cameraTransform.up * 0.25f + cameraTransform.forward * 0.3f
+            : transform.position;
+        grappleLine.SetPosition(0, start);
+        grappleLine.SetPosition(1, grapplePoint);
+        grappleLine.enabled = true;
+    }
+
+    void OnDisable()
+    {
+        if (grappleLine != null) grappleLine.enabled = false;
+    }
+
     public void ResetVerticalVelocity()
     {
+        if (isGrappling) EndGrapple(false); // [AJOUT] Teleport / PastEcho annulent le grappin
         velocity.y = 0f;
         isJumping = false;
     }
