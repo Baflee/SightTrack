@@ -6,10 +6,10 @@ EditorBuildSettings:
   serializedVersion: 2
   m_Scenes:
   - enabled: 0
-    path: Assets/Scenes/Concept Intro.unity
+    path: Assets/Scenes/Concept-v1-Sightrack.unity
     guid: 99c9720ab356a0642a771bea13969a05
   - enabled: 1
-    path: Assets/Scenes/Exposition.unity
+    path: Assets/Scenes/M2-ANCV-SIGHTRACK.unity
     guid: cc5c3e3f8a86f9c4baf77f3707a46d99
   m_configObjects:
     com.unity.input.settings.actions: {fileID: -944628639613478452, guid: 052faaac586de48259a63d0c4782560b, type: 3}
